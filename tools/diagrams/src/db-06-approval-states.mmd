@@ -1,0 +1,8 @@
+stateDiagram-v2
+    [*] --> pending: اقتراح من الفئة C
+    pending --> approved: المالك عبر claim<br/>(من Telegram أو اللوحة)
+    pending --> rejected: المالك عبر claim
+    pending --> expired: المؤقت عبر claim بعد 30 دقيقة
+    approved --> [*]: يُنفَّذ الإجراء مرة واحدة
+    rejected --> [*]: لا يُنفَّذ شيء
+    expired --> [*]: لا يُنفَّذ الإجراء أبداً، وفي الحالة الحرجة خطوات آمنة فقط

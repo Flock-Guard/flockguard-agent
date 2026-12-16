@@ -1,0 +1,24 @@
+sequenceDiagram
+    participant O as المالك / المراقبة
+    participant A as الوكيل (DeepSeek)
+    participant T as الأدوات
+    participant R as محرك القواعد
+    participant E as ESP32
+    O->>A: هدف + سياق (التاريخ، الوقت، عمر الفوج)
+    loop حتى 12 خطوة
+        A->>T: get_readings / get_history / get_guidance / get_weather_forecast
+        T-->>A: نتائج (بالإنجليزية)
+        A->>R: propose_action (جهاز، قيمة، سبب، أثر متوقع)
+        alt A أو B نجحت فحوصه
+            R->>E: أمر MQTT
+            E-->>R: تأكيد ack خلال 5 ثوانٍ
+            R-->>A: done
+        else C
+            R-->>O: طلب موافقة على Telegram
+            R-->>A: waiting_approval
+        else REJECT
+            R-->>A: الأسباب، اختر بديلاً
+        end
+    end
+    A->>T: write_report
+    A-->>O: جواب قصير بالعربية

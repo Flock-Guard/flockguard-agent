@@ -1,0 +1,12 @@
+sequenceDiagram
+    participant G as Gateway (عملية جديدة)
+    participant D as SQLite
+    participant B as MqttBus
+    participant S as safety.py
+    G->>D: فتح القاعدة: استرداد WAL، وتطبيق migrations عند الحاجة
+    G->>D: SELECT device_state لكل قسم
+    D-->>G: القسم 1: curtain 30، fan 60
+    G->>B: restore_state (القيم الحية من العقدة تبقى هي الأقوى)
+    G->>D: حدث device_state_restored
+    Note over G,S: الاقتراح التالي: الستارة من 30 إلى 45 تغيير صغير (A)،<br/>وقبل الإصلاح كان يبدو من 0 إلى 45 (كبير)
+    B-->>G: أول قراءة فيها state تستبدل القيم المستعادة

@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f2a2e">
+  <title>FlockGuard — التوأم الرقمي ثلاثي الأبعاد</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  { "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }
+  </script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m8.5 12 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><b>FlockGuard</b><span>التوأم الرقمي · الحظيرة الرئيسية · عمر القطيع <span class="num" id="age">—</span> أيام</span></div>
+    </div>
+    <div class="mode" role="group" aria-label="مصدر البيانات">
+      <button type="button" class="on">محاكاة</button>
+      <button type="button" disabled title="عند توفر الحساسات">مباشر من الحساسات</button>
+    </div>
+    <div class="stat"><span>زمن المحاكاة</span><b class="num" id="clock">—</b><span class="num accent" id="speedTxt"></span></div>
+    <div class="stat"><span>الخارج</span><b class="num" id="outside">—</b></div>
+    <a class="dash-link" id="dashLink" target="_blank" rel="noopener" hidden>لوحة التحكم ↗</a>
+    <div class="live" id="agentLive"><i></i><span id="agentTxt">البوابة…</span></div>
+    <div class="live" id="simLive"><i></i><span id="simTxt">المحاكاة…</span></div>
+  </header>
+
+  <main>
+    <div class="col-main">
+      <section class="card">
+        <div class="card-head">
+          <h1>الحظيرة — عرض ثلاثي الأبعاد</h1>
+          <div class="seg" id="layers" role="tablist" aria-label="الطبقة">
+            <button type="button" role="tab" data-layer="temp" class="on">الحرارة</button>
+            <button type="button" role="tab" data-layer="nh3">الأمونيا</button>
+            <button type="button" role="tab" data-layer="rh">الرطوبة</button>
+            <button type="button" role="tab" data-layer="air">تدفق الهواء</button>
+            <button type="button" role="tab" data-layer="litter">الفرشة</button>
+            <button type="button" role="tab" data-layer="none">بدون</button>
+          </div>
+        </div>
+        <div class="toolbar">
+          <span class="lbl">الكاميرا</span>
+          <div class="btns cams" id="cams">
+            <button type="button" data-cam="overview" class="on">نظرة عامة</button>
+            <button type="button" data-cam="inside">داخل القطاع <span class="num selNum">1</span></button>
+            <button type="button" data-cam="node">عقدة ESP32</button>
+            <button type="button" data-cam="stove">المدفأة</button>
+            <button type="button" data-cam="tank">الخزان</button>
+            <button type="button" data-cam="door">الباب</button>
+            <button type="button" data-cam="farm">المزرعة</button>
+            <button type="button" data-cam="windows">النوافذ</button>
+            <button type="button" id="tourBtn">جولة (للفيديو)</button>
+          </div>
+          <div class="btns end speeds" id="speeds">
+            <button type="button" id="pause" aria-label="إيقاف مؤقت">إيقاف</button>
+            <button type="button" data-speed="1">×1</button>
+            <button type="button" data-speed="10">×10</button>
+            <button type="button" data-speed="30">×30</button>
+          </div>
+        </div>
+        <div class="stage" id="stage">
+          <canvas id="three"></canvas>
+          <div class="labels" id="labels"></div>
+          <div class="labels" id="agentTags"></div>
+          <div class="caption" id="caption" hidden></div>
+          <div class="hover-tip" id="hoverTip" hidden></div>
+          <div class="loading" id="loading"><span class="spinner" aria-hidden="true"></span>جارٍ تحميل الحظيرة…</div>
+          <div class="stage-tools">
+            <button type="button" id="fullBtn" title="ملء الشاشة" aria-label="ملء الشاشة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+          </div>
+          <div class="stage-hint">اسحب للتدوير · العجلة للتقريب · مرّر الماوس على أي جهاز لتعرف اسمه</div>
+        </div>
+        <div class="legend" id="legend"></div>
+      </section>
+
+      <section class="sectors" id="sectors" aria-label="القطاعات"></section>
+
+      <section class="card">
+        <h2>سجل الأوامر</h2>
+        <ol class="log" id="log"></ol>
+      </section>
+    </div>
+
+    <aside class="col-side">
+      <nav class="side-tabs" id="sideTabs" role="tablist" aria-label="اللوحة الجانبية">
+        <button type="button" role="tab" data-pane="agent" class="on">الوكيل</button>
+        <button type="button" role="tab" data-pane="devices">الأجهزة</button>
+        <button type="button" role="tab" data-pane="sim">المحاكاة</button>
+        <button type="button" role="tab" data-pane="chicks">الصيصان</button>
+      </nav>
+      <section class="card" data-pane="chicks" hidden>
+        <div class="card-head tight">
+          <h2>سلوك الصيصان · القطاع <span class="num selNum">1</span></h2>
+          <span class="pill" id="behPill">—</span>
+        </div>
+        <p class="sub" id="behText"></p>
+        <div class="probs" id="probs"></div>
+        <dl class="metrics" id="metrics"></dl>
+        <p class="note">المصدر: نموذج حركة الصيصان في المحاكاة · لاحقاً: كاميرا السقف</p>
+      </section>
+
+      <section class="card agent-card" data-pane="agent">
+        <div class="card-head tight"><h2>الوكيل</h2><span class="sub" id="agentRun"></span></div>
+        <form id="goalForm" class="goal-form">
+          <input id="goalIn" dir="rtl" placeholder="اكتب هدفاً للوكيل، مثلاً: قيّم حالة العنبر واضبط التهوية" autocomplete="off">
+          <button type="submit" class="primary">أرسل</button>
+        </form>
+        <div class="btns goal-quick">
+          <button type="button" data-goal="قيّم حالة العنبر، واضبط التدفئة والتهوية حسب الحاجة، وأرسل لي تقريراً بالتوصيات">الهدف 1: تقييم العنبر</button>
+          <button type="button" data-goal="فوج جديد يصل يوم الأحد. جهّز المدجنة.">الهدف 2: فوج جديد</button>
+          <button type="button" data-goal="راقب استهلاك الماء اليومي في المدجنة، وحدّد سبب انخفاضه، وأبلغني بما يلزم">الهدف 3: الماء</button>
+        </div>
+        <div class="btns goal-quick more">
+          <button type="button" data-goal="راجع الأقسام كلها وأخبرني أيّها يحتاج زيارتي أولاً ولماذا، وماذا أفحص فيه بيدي">أيّ قسم أزور أولاً؟</button>
+          <button type="button" data-goal="راجع توقعات الطقس للساعات القادمة وجهّز العنبر لها بنفسك، وأخبرني بما فعلت">جهّز لليلة</button>
+          <button type="button" data-goal="لخّص لي ما حدث في العنبر في آخر 12 ساعة وما الذي فعلته، وهل بقي شيء يحتاجني">لخّص آخر 12 ساعة</button>
+          <button type="button" data-goal="تحقّق من الحساسات كلها: أيّ قراءة لا يمكن الوثوق بها، وماذا أفحص فيها بيدي؟">هل الحساسات سليمة؟</button>
+          <button type="button" data-fill data-goal="الصيصان متجمّعة تحت المدافئ في القسم 2، ما السبب وماذا أفعل؟">الصيصان متجمّعة</button>
+        </div>
+        <details class="how-agent">
+          <summary>كيف يعمل الوكيل؟</summary>
+          <ol>
+            <li><b>يستقبل هدفاً</b> من المالك (هنا أو عبر تيليجرام)، أو من <b>المراقبة الآلية</b> التي تفحص كل قسم كل دقيقة.</li>
+            <li><b>يخطط بنفسه</b> لما يقرؤه: الحساسات، والسجل، ودليل Aviagen لعمر الفوج، وتوقعات الطقس.</li>
+            <li><b>يقترح إجراءً</b> مع السبب والأثر المتوقع. النموذج اللغوي يقترح فقط، ولا يقرر.</li>
+            <li><b>محرك القواعد</b> (كود ثابت) يقرر: A تلقائي، B بعد فحوص مسبقة، C ينتظر موافقة المالك، أو رفض.</li>
+            <li><b>يؤكّد الجهاز</b> عبر MQTT خلال 5 ثوانٍ، وإلا فلا يُعدّ الإجراء منفّذاً. ثم يكتب الوكيل جواباً وتقريراً.</li>
+          </ol>
+        </details>
+        <div class="run-pick" id="runPick" hidden></div>
+        <div class="run-goal" id="runGoal" hidden></div>
+        <ol class="agent-steps timeline" id="agentSteps"><li class="empty">لم يعمل الوكيل بعد. أرسل هدفاً، أو شغّل سيناريو وسيكتشفه المراقب.</li></ol>
+        <div class="run-answer" id="runAnswer" hidden></div>
+      </section>
+
+      <section class="card" data-pane="agent">
+        <div class="card-head tight"><h2>قرارات البوابة والوكيل</h2><span class="sub" id="gwNote"></span></div>
+        <ol class="decisions" id="decisions"></ol>
+      </section>
+
+      <section class="card controls" data-pane="devices" hidden>
+        <div class="card-head tight"><h2>أجهزة القطاع <span class="num selNum">1</span></h2><span class="sub">أمر يدوي، يمرّ على طبقة أمان ESP32</span></div>
+        <div class="dev-row">
+          <label class="range">النوافذ <output class="num" id="winOut">0%</output>
+            <input type="range" id="win" min="0" max="100" step="5" value="0"></label>
+          <div class="btns"><button type="button" class="primary" id="sendWin">أرسل</button></div>
+        </div>
+        <div class="dev-row two">
+          <span class="dev-name">الدفاية</span>
+          <div class="btns lvls" id="heatLevels"><button type="button" data-lvl="0">إطفاء</button><button type="button" data-lvl="1">1</button><button type="button" data-lvl="2">2</button><button type="button" data-lvl="3">3</button></div>
+        </div>
+        <p class="sub">لا توجد مراوح في هذا التصميم: التهوية من النوافذ فقط.</p>
+        <div class="dev-row two">
+          <span class="dev-name">الرذاذ</span>
+          <div class="btns"><button type="button" id="mistOn">رذاذ 120 ث</button></div>
+        </div>
+        <p class="sub" id="ctlMsg" role="status"></p>
+      </section>
+
+      <section class="card controls" data-pane="devices" hidden>
+        <div class="card-head tight"><h2>أعطال وماء · القطاع <span class="num selNum">1</span></h2><span class="sub">جرّب كيف يتصرّف الوكيل والعامل</span></div>
+        <div class="btns faults" id="faultBtns">
+          <button type="button" data-ctl="water">انخفاض شرب الماء (خط مسدود)</button>
+          <button type="button" data-ctl="refill">تعبئة الخزان</button>
+          <button type="button" data-ctl="sensor">عطل حساس</button>
+          <button type="button" data-ctl="drift">انحراف حساس الحرارة</button>
+          <button type="button" data-ctl="curtain">نوافذ عالقة</button>
+          <button type="button" data-ctl="stove">دفاية عالقة</button>
+          <button type="button" data-ctl="power" id="powerBtn">انقطاع كهرباء العقدة</button>
+          <button type="button" data-ctl="hot">حر مفاجئ 36°</button>
+          <button type="button" data-ctl="nh3">أمونيا 30 ppm</button>
+          <button type="button" data-ctl="clear" class="ghost">إصلاح كل الأعطال</button>
+        </div>
+      </section>
+
+      <section class="card controls" data-pane="sim" hidden>
+        <h2>سيناريو المحاكاة</h2>
+        <div class="btns" id="scenarios">
+          <button type="button" data-s="normal">طبيعي</button>
+          <button type="button" data-s="cold_night">ليلة باردة</button>
+          <button type="button" data-s="humid">رطوبة عالية</button>
+          <button type="button" data-s="wet_spot">بقعة ماء</button>
+          <button type="button" data-s="draft">تيار هواء</button>
+          <button type="button" data-s="heat">حر</button>
+          <button type="button" id="reset" class="ghost">إعادة</button>
+        </div>
+        <h3>عدد الصيصان</h3>
+        <div class="btns birds">
+          <button type="button" data-birds="-200" aria-label="أقل 200">−200</button>
+          <input type="number" id="birdsIn" min="0" max="6000" step="100" class="num" aria-label="عدد الصيصان في العنبر">
+          <button type="button" data-birds="200" aria-label="أكثر 200">+200</button>
+          <button type="button" class="primary" id="birdsSet">تطبيق</button>
+        </div>
+        <p class="sub" id="birdsTxt" role="status"></p>
+        <h3>عمر الفوج</h3>
+        <label class="range age-range">العمر <output class="num" id="ageOut">7 أيام</output>
+          <input type="range" id="ageIn" min="0" max="42" step="1" value="7"></label>
+        <p class="sub" id="ageTxt" role="status">يُحسب عمر الفوج من يوم وصول الصيصان ويزيد يوماً كل يوم من تلقاء نفسه. حرّك المؤشر لمعاينة شروط أي عمر فقط.</p>
+        <div class="age-rules" id="ageRules"></div>
+        <h3>إظهار</h3>
+        <div class="checks">
+          <label><input type="checkbox" id="showChicks" checked> الصيصان</label>
+          <label><input type="checkbox" id="showLabels" checked> اللافتات</label>
+          <label><input type="checkbox" id="showAir" checked> مسار الهواء</label>
+          <label><input type="checkbox" id="showRoof"> السقف</label>
+          <label><input type="checkbox" id="showNames"> أسماء الأجهزة دائماً</label>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

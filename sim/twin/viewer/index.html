@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f2a2e">
+  <title>التوأم الرقمي — FlockGuard</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  { "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }
+  </script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 13c1.5-2 2.5-2 4 0s2.5 2 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <div>
+        <b>التوأم الرقمي</b>
+        <span>محاكاة القسم <span id="section">1</span> · FlockGuard</span>
+      </div>
+    </div>
+    <div class="clock">
+      <span>زمن المحاكاة</span>
+      <b class="num" id="simTime">—</b>
+      <span class="num" id="simSpeed"></span>
+    </div>
+    <div class="outside">
+      <span>الخارج</span>
+      <b class="num" id="outside">—</b>
+    </div>
+    <div class="live" id="live"><i></i><span id="liveText">جارٍ الاتصال…</span></div>
+  </header>
+
+  <main>
+    <section class="card map-card">
+      <div class="card-head">
+        <h2>القسم من الأعلى</h2>
+        <div class="seg" id="layers" role="tablist">
+          <button data-layer="temp" class="on">الحرارة</button>
+          <button data-layer="rh">الرطوبة</button>
+          <button data-layer="co2">CO₂</button>
+          <button data-layer="nh3">الأمونيا</button>
+        </div>
+      </div>
+      <div class="map-wrap"><canvas id="map"></canvas><div class="hover" id="hover" hidden></div></div>
+      <div class="map-foot">
+        <canvas id="legend" height="34"></canvas>
+        <p class="hint">الألوان = القيمة الحقيقية في كل نقطة. الأسهم = اتجاه الهواء وقوته. النقاط = الحساسات وما تقرأه.</p>
+      </div>
+    </section>
+
+    <aside class="side">
+      <section class="card">
+        <h2>ما تستلمه البوابة</h2>
+        <div class="gw" id="gw"></div>
+        <p class="sub" id="gwState"></p>
+      </section>
+
+      <section class="card">
+        <h2>المشغلات</h2>
+        <table class="devs"><thead><tr><th>الجهاز</th><th>المطلوب</th><th>الفعلي</th></tr></thead><tbody id="devices"></tbody></table>
+      </section>
+
+      <section class="card">
+        <h2>الحساسات</h2>
+        <table class="sens"><thead><tr><th>الحساس</th><th>يقرأ</th><th>الحقيقة عنده</th></tr></thead><tbody id="sensors"></tbody></table>
+      </section>
+    </aside>
+
+    <section class="card controls">
+      <h2>التحكم بالمحاكاة</h2>
+      <div class="ctl-grid">
+        <div class="group">
+          <h3>سيناريو</h3>
+          <div class="btns" id="scenarios">
+            <button data-s="normal">طبيعي</button>
+            <button data-s="heatwave">موجة حر</button>
+            <button data-s="cold">برد</button>
+            <button data-s="winter">شتاء + بقعة رطبة</button>
+            <button data-s="ammonia">أمونيا</button>
+            <button data-s="sensor_fault">حساس معطل</button>
+          </div>
+          <h3>الزمن</h3>
+          <div class="btns" id="speeds">
+            <button data-speed="1">×1</button><button data-speed="10">×10</button>
+            <button data-speed="30">×30</button><button data-speed="60">×60</button>
+            <button id="pause">إيقاف مؤقت</button>
+            <button id="reset" class="ghost">إعادة</button>
+          </div>
+        </div>
+
+        <div class="group">
+          <h3>الطقس في الخارج</h3>
+          <label>الحرارة <output class="num" id="oTv"></output><input type="range" id="oT" min="-5" max="45" step="1"></label>
+          <label>الرطوبة <output class="num" id="oHv"></output><input type="range" id="oH" min="10" max="100" step="5"></label>
+          <label>الرياح <output class="num" id="oWv"></output><input type="range" id="oW" min="0" max="10" step="0.5"></label>
+          <div class="btns"><button id="applyOut" class="primary">تطبيق</button>
+            <button id="wet">بقعة رطبة</button></div>
+        </div>
+
+        <div class="group">
+          <h3>أوامر يدوية <small>(تمر بنفس طريق البوابة)</small></h3>
+          <label>المراوح <output class="num" id="mFv"></output><input type="range" id="mF" min="0" max="100" step="10"></label>
+          <label>الستارة <output class="num" id="mCv"></output><input type="range" id="mC" min="0" max="100" step="10"></label>
+          <div class="btns">
+            <button id="sendFan" class="primary">أرسل المراوح</button>
+            <button id="sendCurtain" class="primary">أرسل الستارة</button>
+            <button id="heaterOn">سخان تشغيل</button><button id="heaterOff">سخان إطفاء</button>
+            <button id="mist">رذاذ 60 ث</button>
+          </div>
+        </div>
+
+        <div class="group">
+          <h3>أعطال</h3>
+          <label>العنصر <select id="fTarget"></select></label>
+          <label>العطل <select id="fMode">
+            <option value="">بدون عطل</option>
+            <option value="stuck">عالق</option>
+            <option value="unresponsive">لا يرد (مشغلات)</option>
+            <option value="dead">ميت (حساسات)</option>
+          </select></label>
+          <div class="btns"><button id="applyFault" class="primary">تطبيق</button></div>
+          <p class="sub" id="ctlMsg" role="status"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card mockup-card mk3d-card" id="mk3dCard" hidden>
+      <div class="card-head">
+        <h2>المجسّم ثلاثي الأبعاد · مباشر من المحاكاة</h2>
+        <div class="seg">
+          <button type="button" data-mk3d-view="iso">منظور</button>
+          <button type="button" data-mk3d-view="front">أمامي</button>
+          <button type="button" data-mk3d-view="top">من الأعلى</button>
+          <button type="button" data-mk3d-view="back">خلفي</button>
+          <label class="chk"><input type="checkbox" id="mk3dRoof" checked> السقف</label>
+        </div>
+      </div>
+      <div class="mk3d-wrap"><canvas id="mk3d"></canvas><div id="mk3dTags"></div>
+        <div class="mk3d-caption" id="mk3dCaption" hidden></div></div>
+      <div class="agent-row">
+        <div class="agent-col">
+          <h3>الوكيل</h3>
+          <form id="goalForm" class="goal-form">
+            <input id="goalIn" dir="rtl" placeholder="اكتب هدفاً، مثلاً: قيّم حالة العنبر واضبط التهوية" autocomplete="off">
+            <button type="submit" class="primary">أرسل الهدف</button>
+          </form>
+          <div class="goal-quick">
+            <button type="button" data-goal="قيّم حالة العنبر، واضبط التدفئة والتهوية حسب الحاجة، وأرسل لي تقريراً بالتوصيات">الهدف 1: تقييم العنبر</button>
+            <button type="button" data-goal="فوج جديد يصل يوم الأحد. جهّز المدجنة.">الهدف 2: فوج جديد</button>
+            <button type="button" data-goal="راقب استهلاك الماء اليومي في المدجنة، وحدّد سبب انخفاضه، وأبلغني بما يلزم">الهدف 3: الماء</button>
+          </div>
+          <p class="sub" id="agentStatus">—</p>
+          <ol class="log agent-steps" id="agentSteps"></ol>
+        </div>
+        <div class="agent-col">
+          <h3>طلبات الموافقة</h3>
+          <div id="approvals"><p class="sub">لا طلبات معلّقة.</p></div>
+          <h3>آخر الإجراءات</h3>
+          <table class="devs acts"><thead><tr><th>#</th><th>القسم</th><th>الإجراء</th><th>الفئة</th><th>النتيجة</th></tr></thead>
+            <tbody id="agentActs"></tbody></table>
+        </div>
+      </div>
+      <div class="btns tour-btns"><button type="button" id="tourBtn">جولة الكاميرا (للفيديو)</button></div>
+      <p class="hint">نفس قياسات تصميم المجسّم. الستائر والمراوح والمدفأة والرذاذ والإنذار وضوء العقدة ومستوى الخزان والتنقيط بتتحرك حسب المحاكاة. أرضية القسم زرقا لما يكون أبرد من المطلوب وحمرا لما يكون أحر، والصيصان بتتجمّع عند المدفأة بالبرد وبتبعد عنها بالحر. العامل بيمشي لمكان كل مهمة.</p>
+    </section>
+
+    <section class="card mockup-card" id="mockupCard" hidden>
+      <div class="card-head">
+        <h2>المجسّم كاملاً</h2>
+        <p class="sub" id="mkLayout"></p>
+      </div>
+      <table class="devs"><thead><tr><th>القسم</th><th>العقدة</th><th>الحرارة</th><th>الرطوبة</th><th>CO₂</th><th>الأمونيا</th><th>المراوح</th><th>الستارة</th><th>المدفأة</th></tr></thead>
+        <tbody id="mkSections"></tbody></table>
+      <div class="mk-row">
+        <div><h3>الخزان</h3><p id="mkTank" class="num"></p></div>
+        <div class="btns" id="mkBtns">
+          <button data-mk="drop">نقص الشرب (التنقيط للنصف)</button>
+          <button data-mk="refill">تعبئة الخزان</button>
+          <button data-mk="wet2">فرشة رطبة بالقسم 2</button>
+          <button data-mk="sensor2">عطل حساس الحرارة بالقسم 2</button>
+          <button data-mk="cut2">قطع كهرباء عقدة القسم 2</button>
+          <button data-mk="back2" class="ghost">إرجاع العقدة 2</button>
+        </div>
+      </div>
+      <h3>العامل</h3>
+      <ol class="log" id="mkWorker"><li class="sub">لا مهام بعد (شغّل run_local.py --mockup --worker)</li></ol>
+    </section>
+
+    <section class="card chart-card">
+      <div class="card-head">
+        <h2>قراءات البوابة مع الزمن</h2>
+        <p class="sub">الخطوط المنقطة = حدود البوابة. العلامات = أوامر (<b class="k-agent">البوابة/agent</b> · <b class="k-manual">يدوي</b>).</p>
+      </div>
+      <canvas id="chart"></canvas>
+    </section>
+
+    <section class="card log-card">
+      <h2>السجل</h2>
+      <ol class="log" id="log"></ol>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+  <script type="module" src="mockup3d.js"></script>
+</body>
+</html>

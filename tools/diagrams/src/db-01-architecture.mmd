@@ -1,0 +1,35 @@
+flowchart LR
+    subgraph Node["عقدة ESP32 لكل قسم"]
+        S["الحساسات: SCD41 و MQ-137<br/>ومستوى الخزان"]
+        R["المرحّلات والسيرفو<br/>وطبقة الأمان الثابتة"]
+    end
+    subgraph Pi["بوابة Raspberry Pi"]
+        BUS["MqttBus / SimBus<br/>bus.py"]
+        GW["Gateway<br/>app.py"]
+        RUN["ActionRunner<br/>actions.py"]
+        RULES["محرك القواعد<br/>safety.py"]
+        AG["Agent + Toolbox<br/>agent.py, tools.py"]
+        REP["report.py"]
+        DB[("SQLite<br/>flockguard.db<br/>(WAL)")]
+        BK[("backups/<br/>7 نسخ يومية")]
+        API["FastAPI<br/>/readings /actions /approvals<br/>/events /report /water /db"]
+    end
+    TG["Telegram<br/>المالك والعامل"]
+    DASH["لوحة الويب"]
+    LLM["DeepSeek"]
+
+    S -- "القراءات (MQTT)" --> BUS
+    BUS -- "الأوامر cmd (MQTT)" --> R
+    R -- "ack + الحالة" --> BUS
+    BUS -- "_store_reading" --> GW
+    GW -- "readings، device_state" --> DB
+    AG -- "استدعاء الأدوات" --> RUN
+    RUN -- "classify" --> RULES
+    RUN -- "actions، approvals، events" --> DB
+    AG -- "السجل والأحداث" --> DB
+    AG <--> LLM
+    REP -- "قراءة" --> DB
+    DB -- "نسخة يومية" --> BK
+    API -- "قراءة" --> DB
+    DASH --> API
+    RUN <--> TG

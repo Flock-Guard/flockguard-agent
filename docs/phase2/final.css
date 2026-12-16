@@ -1,0 +1,34 @@
+/* Phase 2 submission, in the look of the Phase 1 proposal (navy title band, teal subtitle band,
+   teal-ruled numbered headings, captioned tables, footer "المشاريع الصغيرة والمتوسطة · صفحة X من Y · RoboCraft 2.0.0") */
+@page { size: A4; margin: 14mm 16mm 16mm 16mm; }
+* { box-sizing: border-box; }
+html { direction: rtl; }
+body { font-family: "IBM Plex Sans Arabic", sans-serif; font-size: 8.9pt; line-height: 1.42; color: #1f2933; margin: 0; text-align: justify; }
+.band { margin: 0 0 3mm; }
+.band .title { background: #13294b; color: #fff; font-weight: 700; font-size: 15.5pt; padding: 2mm 4mm 1.8mm; }
+.band .subtitle { background: #0f7c86; color: #fff; font-size: 8.8pt; padding: 1.1mm 4mm 1.4mm; margin-top: .8mm; }
+h2 { font-size: 11.5pt; color: #154b65; font-weight: 700; margin: 2.3mm 0 1.2mm; padding-bottom: .8mm; border-bottom: 2px solid #0f7c86; }
+h3 { font-size: 11pt; color: #154b65; font-weight: 700; margin: 3mm 0 1.2mm; }
+p { margin: 0 0 1.2mm; }
+ul { margin: 0 0 1.2mm; padding-inline-start: 5mm; }
+li { margin: 0 0 .3mm; }
+b { font-weight: 700; color: #13294b; }
+.cap { font-size: 8.6pt; color: #6b7280; margin: 1.4mm 0 .6mm; }
+.cap b { color: #0f7c86; }
+table { width: 100%; border-collapse: collapse; margin: 0 0 1.8mm; font-size: 8.4pt; line-height: 1.38; text-align: right; }
+th { background: #e8eef5; color: #13294b; font-weight: 700; padding: .9mm 2mm; border-bottom: 2px solid #13294b; vertical-align: top; }
+td { padding: .8mm 2mm; border-bottom: 1px solid #dde3ea; vertical-align: top; }
+tr:nth-child(odd) td { background: #f7f9fb; }
+tr:last-child th { border-top: 2px solid #13294b; border-bottom: none; }
+.en { direction: ltr; unicode-bidi: isolate; white-space: nowrap; }
+code { direction: ltr; unicode-bidi: isolate; font-family: "DejaVu Sans Mono", monospace; font-size: 8.2pt; color: #154b65; background: #eef3f7; padding: 0 1mm; border-radius: 1mm; }
+.arch { display: flex; gap: 2mm; align-items: stretch; margin: 1mm 0 2.4mm; direction: ltr; text-align: right; }
+.arch .box { flex: 1; border: 1.2px solid #13294b; border-top: 4px solid #0f7c86; padding: 1.6mm 2mm; direction: rtl; font-size: 8.5pt; line-height: 1.42; background: #fbfcfd; }
+.arch .box h3 { margin: 0 0 .8mm; font-size: 9.6pt; color: #13294b; }
+.arch .arrow { align-self: center; color: #0f7c86; font-size: 14pt; text-align: center; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; }
+.note { font-size: 8.6pt; color: #6b7280; }
+.page-break { break-before: page; }
+.toollist { display: block; direction: ltr; text-align: left; font-family: "DejaVu Sans Mono", monospace; font-size: 8pt; color: #154b65; }
+.lead { font-size: 9.2pt; margin-bottom: 1.6mm; }
+.sub { font-weight: 700; color: #0f7c86; margin: 0 0 .6mm; }

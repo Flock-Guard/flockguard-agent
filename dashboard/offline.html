@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f2a2e">
+  <title>FlockGuard · لا يوجد اتصال</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f2a2e; color: #e9f3f0;
+           font-family: "IBM Plex Sans Arabic", "Noto Kufi Arabic", system-ui, sans-serif; text-align: center; padding: 24px; box-sizing: border-box; }
+    h1 { font-size: 20px; margin: 18px 0 8px; }
+    p { margin: 0 0 18px; color: #b9d3cc; line-height: 1.7; max-width: 34ch; }
+    button { font: inherit; font-weight: 600; padding: 10px 22px; border: 0; border-radius: 10px; background: #7fe0c8; color: #0f2a2e; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main>
+    <svg width="88" height="88" viewBox="0 0 24 24" aria-hidden="true" style="background:#163c41;border-radius:20px;padding:14px;box-sizing:border-box"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="#7fe0c8" stroke-width="1.8" stroke-linejoin="round"/><path d="m8.5 12 2.5 2.5 4.5-5" fill="none" stroke="#7fe0c8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h1>لا يوجد اتصال بالإنترنت</h1>
+    <p>لوحة التحكم تحتاج اتصالاً لتعرض القراءات الحيّة. المدجنة نفسها تكمل العمل: البوابة تراقب كل دقيقة، وطبقة الأمان في ESP32 تعمل حتى بلا اتصال.</p>
+    <button type="button" onclick="location.reload()">أعد المحاولة</button>
+  </main>
+</body>
+</html>

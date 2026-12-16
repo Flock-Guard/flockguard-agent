@@ -1,0 +1,17 @@
+[
+  {
+    "id": "real",
+    "name": "المزرعة الحقيقية",
+    "kind": "real",
+    "note": "ESP32 + Raspberry Pi 5",
+    "gateway": "http://127.0.0.1:8010"
+  },
+  {
+    "id": "sim",
+    "name": "مزرعة المحاكاة",
+    "kind": "sim",
+    "note": "التوأم الرقمي",
+    "gateway": "http://127.0.0.1:8002",
+    "viewer_port": 8901
+  }
+]

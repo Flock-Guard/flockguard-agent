@@ -1,0 +1,11 @@
+sequenceDiagram
+    participant T as زر Telegram
+    participant W as اللوحة
+    participant D as SQLite
+    participant E as ESP32
+    T->>D: UPDATE ... WHERE id=7 AND status='pending'
+    W->>D: UPDATE ... WHERE id=7 AND status='pending'
+    D-->>T: تغيّر صف واحد (الفائز)
+    D-->>W: لم يتغيّر أي صف
+    T->>E: تنفيذ الإجراء (مرة واحدة)
+    W-->>W: «تمت الموافقة على الطلب مسبقاً» (HTTP 409)

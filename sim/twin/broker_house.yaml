@@ -1,0 +1,10 @@
+# Second broker for the v2 house (house_node.py), so it can run beside the v1 experiments on 1883.
+#   .venv\Scripts\amqtt -c broker_house.yaml
+---
+listeners:
+  default:
+    type: tcp
+    bind: 127.0.0.1:1884
+plugins:
+  amqtt.plugins.authentication.AnonymousAuthPlugin:
+    allow_anonymous: true

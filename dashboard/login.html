@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f2a2e">
+  <title>تسجيل الدخول · FlockGuard</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="FlockGuard">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/portal.css">
+</head>
+<body class="login-body">
+  <main class="login">
+    <div class="login-brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m8.5 12 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><b>FlockGuard</b><span>إدارة مناخ مداجن التسمين</span></div>
+    </div>
+
+    <form class="card login-card" id="loginForm" autocomplete="on">
+      <h1>تسجيل الدخول</h1>
+      <p class="notice tone-warn" id="loginInfo" hidden></p>
+      <label>اسم الدخول<input name="username" id="username" autocomplete="username" dir="ltr" required></label>
+      <label>كلمة السر<span class="pw-field"><input name="password" id="password" type="password" autocomplete="current-password" dir="ltr" required><button type="button" class="pw-eye" data-eye="password" aria-label="إظهار كلمة السر">إظهار</button></span></label>
+      <p class="caps" id="capsWarn" hidden>الأحرف الكبيرة (Caps Lock) مفعّلة</p>
+      <p class="notice tone-crit" id="loginErr" hidden></p>
+      <button class="btn primary" type="submit" id="loginBtn">دخول</button>
+      <p class="hint">ليس لديك حساب؟ ينشئ مدير المنصة حساب المالك، وينشئ المالك حسابات العمّال.</p>
+    </form>
+    <button type="button" class="install-btn login-install" data-install hidden>⬇ تثبيت FlockGuard كتطبيق على جهازك</button>
+
+    <form class="card login-card" id="pwForm" hidden autocomplete="off">
+      <h1>اختر كلمة سر جديدة</h1>
+      <p class="hint">هذا أول دخول بكلمة السر المؤقتة. اختر كلمة سر خاصة بك من 8 أحرف على الأقل.</p>
+      <label>كلمة السر المؤقتة<input id="pwOld" type="password" autocomplete="current-password" dir="ltr" required></label>
+      <label>كلمة السر الجديدة<input id="pwNew" type="password" autocomplete="new-password" dir="ltr" minlength="8" required></label>
+      <label>أعد كتابتها<input id="pwNew2" type="password" autocomplete="new-password" dir="ltr" minlength="8" required></label>
+      <p class="caps" id="capsWarn2" hidden>الأحرف الكبيرة (Caps Lock) مفعّلة</p>
+      <p class="notice tone-crit" id="pwErr" hidden></p>
+      <button class="btn primary" type="submit">حفظ والدخول</button>
+    </form>
+    <ul class="login-points">
+      <li>مراقبة العنابر كل دقيقة، ليل نهار</li>
+      <li>كل قرار حساس ينتظر موافقة المالك</li>
+      <li>المالك يدير عمّاله، وكل عامل يرى مزارعه فقط</li>
+    </ul>
+  </main>
+  <script type="module" src="js/login.js"></script>
+  <script type="module" src="js/pwa.js"></script>
+</body>
+</html>

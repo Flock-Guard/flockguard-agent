@@ -1,0 +1,27 @@
+sequenceDiagram
+    participant A as Agent
+    participant R as ActionRunner
+    participant S as safety.py
+    participant D as SQLite
+    participant E as ESP32
+    A->>R: propose_action {section: 1, device: fan, value: 60, reason}
+    R->>S: classify(action, context)
+    Note right of S: السياق = آخر قراءة + device_state<br/>+ الطقس + عمر الفوج + الهدف
+    S-->>R: A / B / C / REJECT
+    alt REJECT
+        R->>D: INSERT actions (REJECT, rejected_by_rules)
+        R->>D: حدث action_rejected (الأسباب)
+        R-->>A: مرفوض + الأسباب، اختر إجراءً آخر
+    else A أو B
+        R->>D: INSERT actions (executing)
+        R->>E: cmd {id, device, value}
+        E-->>R: ack {id, status, state} خلال 5 ثوانٍ
+        R->>D: UPDATE status, cmd_id, ack_status, acked_at, ack_ms
+        R->>D: UPSERT device_state (source=ack)
+        R->>D: حدث action_executed
+    else C
+        R->>D: INSERT actions (waiting_approval)
+        R->>D: INSERT approvals (pending، تنتهي بعد 30 دقيقة)
+        R->>D: حدث approval_requested
+        R-->>A: بانتظار المالك
+    end

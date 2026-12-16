@@ -1,0 +1,15 @@
+# Local MQTT broker for the simulation (amqtt, pure Python; Mosquitto works the same).
+#   .venv\Scripts\amqtt -c broker.yaml
+# 1883: gateway and simulated node.  9001: WebSocket for the browser viewer.
+# Bound to this PC only. For the Raspberry Pi use Mosquitto with the same two ports.
+---
+listeners:
+  default:
+    type: tcp
+    bind: 127.0.0.1:1883
+  ws:
+    type: ws
+    bind: 127.0.0.1:9001
+plugins:
+  amqtt.plugins.authentication.AnonymousAuthPlugin:
+    allow_anonymous: true

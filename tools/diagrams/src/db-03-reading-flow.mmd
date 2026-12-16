@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant E as ESP32
+    participant M as Mosquitto
+    participant B as MqttBus
+    participant G as Gateway
+    participant D as SQLite
+    E->>M: flockguard/1/readings {"temp":27.1,...,"ok":true,"state":{...}}
+    M->>B: رسالة (QoS 0)
+    B->>B: يحفظ الحالة في الذاكرة
+    B->>G: _store_reading("1", reading)
+    G->>D: INSERT readings (+ حالة الأجهزة devices JSON)
+    G->>D: UPSERT device_state (source=reading، فقط إذا كانت أحدث)
+    Note over G,D: كل 60 ثانية تقرأ حلقة المراقبة آخر صف،<br/>والصف الأقدم من 3 دقائق يُعَدّ عطلاً (ok=0)

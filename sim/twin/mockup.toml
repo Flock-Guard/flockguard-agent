@@ -1,0 +1,139 @@
+# FlockGuard digital twin, mock-up mode: the two-section mock-up promised in the proposal
+# (section 5): each section has fans, a curtain, a heater (the lamp), misting, an alarm and a
+# water tank, behind the same fixed ESP32 safety layer as the firmware. mockup_node.py runs
+# one copy of this section per gateway section, each with its own MQTT connection.
+# Built from config.toml (v1, one section seen from above); only [flock], [tank], [layout] and [esp32] differ.
+# Every number here is an assumption to tune later; units are in the comments.
+
+[house]
+length_m = 12.0          # x axis (west -> east); fans are on the east wall
+width_m = 6.0            # y axis (south -> north); curtains on both long walls
+height_m = 2.5
+cell_m = 0.5             # grid cell size
+u_roof = 1.0             # W/(m2 K) roof heat loss
+u_wall = 1.0             # W/(m2 K) end walls
+u_curtain = 4.0          # W/(m2 K) curtain walls (fabric)
+thermal_mass = 10.0      # x air heat capacity (litter, birds, structure slow things down)
+moisture_buffer = 3.0    # x air moisture capacity (litter absorbs/releases water)
+mixing = 0.05            # m2/s turbulent mixing of air
+leak_m3s = 0.05          # air leaking in at the west wall and out at the east wall
+baffle_open = 0.3        # minimum-ventilation inlets (west wall), as a fraction of a full curtain
+
+[flock]
+birds = 700              # whole mock-up farm, split evenly over the sections (350 each, the gateway default)
+age_days = 15
+weight_kg = 0.5          # average live weight
+sensible_fraction = 0.6  # share of bird heat that warms the air (rest evaporates water)
+extra_water_gs = 0.3     # g/s from drinkers and litter
+
+[litter]
+nh3_mg_m2h = 150.0       # ammonia emission at 25 °C
+nh3_temp_coef = 0.07     # emission grows ~7 % per °C
+wet_spot = false         # a wet patch that emits much more ammonia
+wet_spot_xy = [9.0, 1.5] # centre, metres
+wet_spot_size_m = 2.0
+wet_spot_factor = 8.0
+
+[tank]                   # one water tank per section (tank_l in the readings)
+capacity_l = 200.0
+refill_below_l = 40.0    # a float valve refills it to full
+# Drinking follows the gateway's Aviagen expectation (reference.expected_water_l, mid value)
+# times this factor. It runs on REAL time, not simulated time: the gateway judges water by the
+# clock, so a sped-up house must not drink faster. A control {"water_factor": 0.6} makes a drop.
+factor = 1.0
+noise_l = 0.05           # level-sensor noise (the gateway ignores changes under 0.2 L)
+
+[layout]                 # the older layout; --profile (gateway/profiles/mockup.env, the default) overrides it
+shared_air = false       # true: one open space, the zones exchange air (mix_tau_s, faster with the fans)
+mix_tau_s = 120.0        # seconds for the two zones to even out with the fans off (assumption)
+fan_role = "ventilation" # "mixing": no exhaust fans, they only stir the air
+heater_sections = []     # empty = every section has a heater
+tank_sections = {}       # e.g. {"1" = ["1", "2"]}: one tank read by section 1 feeds both
+
+# With --profile (the real mock-up) these replace the values above. The box has no live birds and
+# no litter, and its fans do not exhaust, so the house-sized stand-in gets a lighter load, or it
+# would sit 4 °C over the target with 30 ppm of ammonia all day (assumptions, tuned so the
+# settled house is near the target and NH3 ~9 ppm; scenarios and controls still push it out).
+[profile.flock]
+birds = 100              # heat, CO2 and water vapour stand-in (CO2 ~1000 ppm settled)
+extra_water_gs = 0.15
+[profile.litter]
+nh3_mg_m2h = 40.0
+[profile.tank]           # the real mock-up's tank (PR #83/#85)
+refill_below_l = 0.0     # no float valve: someone refills it (the worker, after a "refill" task)
+rate = "high"            # the drip is set to the top of the Aviagen range (profiles/mockup.env)
+noise_l = 0.003          # HC-SR04, median of ~15 pings (assumption)
+start_frac = 0.9
+
+[esp32]                  # the fixed safety layer, same values as the firmware (Issue #1 limits)
+mist_max_rh = 80.0       # never mist at or above this RH
+mist_max_s = 300         # never a longer mist cycle
+curtain_min = 5          # the curtain never closes below 5 %
+hot_c = 35.0             # at or above: all fans 100 % and the alarm, whatever the gateway says
+fallback_after_s = 180   # no gateway heartbeat for this long (real seconds): fallback thermostat
+
+[outside]
+temp_c = 18.0
+rh = 60.0
+co2_ppm = 420.0
+wind_ms = 3.0
+
+[fans]                   # exhaust fans on the east wall ("fan" device, 0..100 %)
+count = 2
+y_m = [1.5, 4.5]         # positions along the east wall
+width_m = 1.0
+q_m3s = 1.5              # each fan at 100 %
+spin_tau_s = 5.0
+
+[curtains]               # both long walls ("curtain" device, 0..100 % open)
+speed_pct_s = 1.0        # motor speed
+q_natural_m3s = 2.0      # cross flow with both curtains fully open at 5 m/s wind
+
+[heater]                 # "heater" device, 0 | 1
+xy = [4.0, 3.0]
+radius_m = 1.0
+power_kw = 10.0
+tau_s = 60.0
+direct_fired = true      # gas heater burning inside the house: adds CO2 and water
+
+[mist]                   # "mist" device, value = cycle length in seconds
+y_m = 1.0                # nozzle line along the house
+x_from_m = 1.0
+x_to_m = 11.0
+water_gs = 13.0          # all nozzles together
+efficiency = 0.7         # share that evaporates in dry air
+
+[start]                  # initial state
+fan = 10
+curtain = 5              # the ESP32 never closes it below 5 %
+heater = 0
+rh = 60.0
+co2_ppm = 1500.0
+nh3_ppm = 8.0
+
+# ---- sensors (step 2) ----------------------------------------------------------
+# One node in the middle of the section, as in the first build. A sensor only sees
+# the grid cell it sits in. Types and their default accuracy: sensors.py SENSOR_TYPES.
+# Per-sensor changes: overrides = { nh3 = { tau = 30.0 } }
+
+[[sensors]]
+id = "T1"
+type = "dht22"
+x = 6.0
+y = 3.0
+
+[[sensors]]
+id = "C1"
+type = "scd41"
+x = 6.0
+y = 3.0
+
+[[sensors]]
+id = "A1"
+type = "nh3_ec"
+x = 6.0
+y = 3.0
+
+[gateway_reading]
+# how several sensors of one measure become the single value the gateway gets
+combine = { temp = "mean", rh = "mean", co2 = "max", nh3 = "max" }

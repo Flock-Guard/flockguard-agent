@@ -1,0 +1,8 @@
+flowchart TB
+    W["كتابة: INSERT reading"] --> L["إضافة إلى flockguard.db-wal"]
+    L --> C{"هل اكتمل commit؟"}
+    C -- "نعم" --> OK["الصف محفوظ"]
+    C -- "لا، انقطعت الكهرباء" --> LOST["يضيع هذا الصف فقط"]
+    OK --> CP["نقطة تفتيش checkpoint: نسخ صفحات WAL إلى flockguard.db"]
+    LOST --> RO["عند التشغيل التالي: SQLite يعيد تطبيق WAL<br/>ويتجاهل الجزء غير المكتمل"]
+    RO --> H["integrity_check = ok"]

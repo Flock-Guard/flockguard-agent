@@ -1,0 +1,154 @@
+# FlockGuard digital twin v3 (15 Dec design): the whole house from sim/blender/build_house.py.
+# 30 x 12 m, one open floor split into 3 software sectors of 10 m (gateway sections 1..3),
+# 9 big hopper windows on each long wall, 3 per sector (the "curtain" device = window opening %),
+# NO fans: the windows are the only ventilation. One coal stove with levels 0..3 per sector,
+# a misting line per sector, one ESP32 node per sector. 3 feed lines and 3 drinker lines.
+# This is the design the physical twin will be built to. Every number is an assumption to tune.
+
+[house]
+length_m = 30.0          # x: west -> east (sector 1 is the west end)
+width_m = 12.0           # y: south -> north
+height_m = 3.0           # eave height (air volume for the model)
+cell_m = 1.0
+sectors = 3
+u_roof = 1.2
+u_wall = 1.0
+thermal_mass = 10.0
+moisture_buffer = 3.0
+mixing = 0.08
+leak_m3s = 0.04          # door and gaps: in at the west end, out at the east end
+
+[windows]                # 9 per long wall (as in Blender), 3 per sector (device "curtain")
+per_wall = 9
+width_m = 2.6            # 2.6 x 1.0 m each (was 2.0 x 0.6): about twice the opening
+q_m3s_at_5ms = 1.9       # cross flow through one fully open window pair at 5 m/s wind (scaled by area)
+stack_m3s = 0.17         # per open window pair and sqrt(°C) of inside-outside difference
+speed_pct_s = 1.0        # actuator speed
+leak_open = 0.05         # windows never seal fully
+knee_open = 0.25         # below this opening the flow falls with the square of it (narrow gaps throttle):
+                         # 5 % open passes like 1 %, so a closed winter house keeps its moisture (RH 70-85 %)
+
+[heater]                 # coal stove per sector, flue to the roof, with levels (device "heater" 0..levels)
+levels = 3               # 0 off, 1 low, 2 medium, 3 full: heat = level / levels × power_kw
+power_kw = 10.0          # at level 3, for a 120 m² sector: level 1 (3.3 kW) holds the 7-day target at 12 °C outside with the windows at the minimum; levels 2-3 are the reserve for cold nights and wind (assumption, retuned 16 Dec for knee_open)
+radius_m = 1.5
+tau_s = 120.0
+direct_fired = false     # flue: smoke and CO2 leave the house
+x_in_sector_m = 5.0      # the middle of its 10 m sector (the viewer draws the stove here)
+y_m = 6.0
+
+[fans]                   # no fans in this design: the windows ventilate (fan commands are refused)
+count = 0
+q_m3s = 1.5
+spin_tau_s = 5.0
+jet_ms = 1.5
+jet_cells = 4
+
+[mist]                   # one misting line per sector (device "mist", value = cycle seconds)
+y_m = 6.0                # along the middle of the house
+margin_m = 1.0           # from the sector's ends
+water_gs = 20.0          # all nozzles of one sector together (~72 L/h of fogging per 120 m² sector, assumption)
+efficiency = 0.7         # share that evaporates in dry air
+
+[flock]
+birds = 1500             # whole house at the start (about 12.5 birds/m² at day 7); change it live with {"birds": N}
+age_days = 7
+weight_kg = 0.18
+sensible_fraction = 0.6
+extra_water_gs = 2.0    # drinkers and litter, whole house
+
+[tank]                  # one water tank per sector (tank_l in the readings)
+capacity_l = 200.0
+refill_below_l = 40.0
+ml_per_bird_day = 45.0
+
+[litter]
+nh3_mg_m2h = 25.0       # young chicks, fresh litter
+nh3_ref_birds = 1500.0  # the rate above is for this many birds at 0.18 kg (day 7); heavier birds give more
+nh3_temp_coef = 0.07
+wet_spot = false
+wet_spot_xy = [14.0, 3.0] # in sector 2, south side, under a drinker line
+wet_spot_size_m = 5.0     # a leaking drinker soaks a patch about 5 x 5 m
+wet_spot_factor = 20.0    # soaked litter gives off ~20x the ammonia (assumption)
+wet_spot_water_gs = 2.0   # (old, unused) water now comes from wet litter below
+wet_fill_min = 20.0       # a leak soaks its patch in about this time
+dry_hours = 8.0           # wet litter dries over hours once the leak is fixed
+wet_evap_gs_m2 = 0.03     # water evaporating from soaked litter, ~110 g/m² an hour (0.22 was a pool: 20 kW of cooling)
+leak_lph = 2.0            # the leak also drains that sector's tank (assumption; normal drinking ~1.3 L/h at day 7)
+
+[outside]
+temp_c = 12.0
+rh = 90.0                 # a damp winter day: with the windows at the minimum the air inside runs 75-85 % (too humid)
+co2_ppm = 420.0
+wind_ms = 3.0
+wind_from = "north"       # north | south
+
+[start]
+curtain = 5               # windows at the ESP32 minimum: minimum ventilation while brooding
+heater = 1               # stove level at the start (0..3)
+rh = 60.0
+co2_ppm = 1500.0
+nh3_ppm = 6.0
+
+[chicks]
+birds_per_agent = 4.0     # each simulated chick stands for this many birds
+max_agents = 1500         # upper limit on simulated chicks (6000 birds)
+max_speed_ms = 0.12
+wind_chill_c_per_ms = 5.0 # young chicks feel moving air as colder
+step_s = 1.0
+
+# one node per sector: (sector, x, y) where x is from the house's west end (Blender: centre + 2.2 m)
+[[sensors]]
+id = "T1"
+type = "dht22"
+sector = 1
+x = 7.2
+y = 3.84
+[[sensors]]
+id = "C1"
+type = "scd41"
+sector = 1
+x = 7.2
+y = 3.84
+[[sensors]]
+id = "A1"
+type = "nh3_ec"
+sector = 1
+x = 7.2
+y = 3.84
+[[sensors]]
+id = "T2"
+type = "dht22"
+sector = 2
+x = 17.2
+y = 3.84
+[[sensors]]
+id = "C2"
+type = "scd41"
+sector = 2
+x = 17.2
+y = 3.84
+[[sensors]]
+id = "A2"
+type = "nh3_ec"
+sector = 2
+x = 17.2
+y = 3.84
+[[sensors]]
+id = "T3"
+type = "dht22"
+sector = 3
+x = 27.2
+y = 3.84
+[[sensors]]
+id = "C3"
+type = "scd41"
+sector = 3
+x = 27.2
+y = 3.84
+[[sensors]]
+id = "A3"
+type = "nh3_ec"
+sector = 3
+x = 27.2
+y = 3.84

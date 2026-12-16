@@ -1,0 +1,81 @@
+erDiagram
+    SECTION ||--o{ READINGS : "يرسل كل 60 ثانية"
+    SECTION ||--o{ DEVICE_STATE : "صف واحد لكل جهاز"
+    SECTION ||--o{ ACTIONS : "تُنفَّذ عليه"
+    ACTIONS ||--o| APPROVALS : "الفئة C تنتظر"
+    ACTIONS ||..o{ EVENTS : "detail.action_id"
+    APPROVALS ||..o{ EVENTS : "detail.approval_id"
+    SECTION ||..o{ EVENTS : "section (اختياري)"
+    SECTION ||..o{ FLOCK_LOG : "section (اختياري)"
+
+    SECTION {
+        text id "من FG_SECTIONS، ليس جدولاً"
+    }
+    READINGS {
+        integer id PK
+        real ts "ثوانٍ unix"
+        text section
+        real temp "درجة مئوية"
+        real rh "%"
+        real co2 "ppm"
+        real nh3 "ppm"
+        real tank_l "اللترات الآن في الخزان"
+        integer ok "0 = عطل حساس"
+        text devices "حالة JSON، v2"
+    }
+    DEVICE_STATE {
+        text section PK
+        text device PK "fan curtain heater mist alarm"
+        real value
+        text source "ack أو reading"
+        real ts
+    }
+    ACTIONS {
+        integer id PK
+        real ts
+        text section
+        text device
+        text value "JSON"
+        text category "A B C REJECT"
+        text status
+        text reason
+        text detail "الإجراء كاملاً JSON"
+        text cmd_id "v2"
+        text ack_status "done refused no_ack، v2"
+        real acked_at "v2"
+        integer ack_ms "v2"
+    }
+    APPROVALS {
+        integer id PK
+        real ts
+        integer action_id FK
+        real expires_at
+        text status "pending approved rejected expired"
+        text decided_by
+        real decided_at
+    }
+    EVENTS {
+        integer id PK
+        real ts
+        text kind
+        text section
+        text detail "JSON"
+    }
+    SETTINGS {
+        text key PK
+        text value "JSON"
+        real ts
+    }
+    FLOCK_LOG {
+        integer id PK
+        real ts
+        text day
+        text flock
+        text kind "النفوق، زيارات الليل، الوقود، الكهرباء"
+        text section
+        real value
+        text unit
+        text source
+        text note
+        integer deleted "1 = محذوف"
+    }

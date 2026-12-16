@@ -1,0 +1,18 @@
+stateDiagram-v2
+    [*] --> rejected_by_rules: REJECT
+    [*] --> executing: A أو B
+    [*] --> waiting_approval: C
+    executing --> done: ack done
+    executing --> device_refused: ack refused
+    executing --> device_no_ack: لا ack خلال 5 ثوانٍ
+    waiting_approval --> executing: المالك وافق (أمر جهاز)
+    waiting_approval --> done: المالك وافق (رسالة أو هدف)
+    waiting_approval --> rejected_by_rules: المالك وافق، وفحص القواعد من جديد رفض
+    waiting_approval --> rejected_by_owner: المالك رفض
+    waiting_approval --> expired: مرّت 30 دقيقة
+    rejected_by_rules --> [*]
+    done --> [*]
+    device_refused --> [*]
+    device_no_ack --> [*]
+    rejected_by_owner --> [*]
+    expired --> [*]

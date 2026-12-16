@@ -1,0 +1,19 @@
+# Installed by deploy/install.sh as /etc/systemd/system/flockguard-gateway.service
+# (__USER__ and __DIR__ are replaced by the script).
+[Unit]
+Description=FlockGuard gateway (monitor loop, agent, rules engine, API)
+Wants=network-online.target
+After=network-online.target mosquitto.service
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__DIR__
+ExecStart=__DIR__/.venv/bin/python -m flockguard
+Restart=always
+RestartSec=5
+# the gateway reads gateway/.env itself; never put secrets in this file
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
