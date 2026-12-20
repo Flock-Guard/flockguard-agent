@@ -93,6 +93,8 @@ class Config:
     # critical-state safe steps cost nothing and keep running. Off (0) on a real farm.
     agent_needs_viewer: bool = field(default_factory=lambda: _env("FG_AGENT_NEEDS_VIEWER", "0") in ("1", "true", "yes"))
     viewer_window_s: float = field(default_factory=lambda: float(_env("FG_VIEWER_WINDOW_S", "120")))
+    # FG_DEMO=1 (set by the simulation's gateway_link): POST /demo/reset is allowed. Off on a real farm.
+    demo: bool = field(default_factory=lambda: _env("FG_DEMO", "0") in ("1", "true", "yes"))
 
     # -- house layout helpers -------------------------------------------------
     def tank_map(self) -> dict[str, list[str]]:

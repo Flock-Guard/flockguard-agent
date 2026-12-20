@@ -99,6 +99,7 @@ class Context:
     has_fans: bool = True                 # False: no fans, the windows (curtain) are the only ventilation
     time_scale: float = 1.0               # house time / wall-clock time (the simulation's speed); 1 = a farm
     purge: bool = False                   # set by the gateway's humidity purge only (source "purge"), never by the agent
+    absent: tuple = ()                    # devices this house doesn't have (owner's house profile), e.g. ("fan",)
 
 
 class Reason(str):
@@ -184,6 +185,11 @@ def _classify(action: dict, ctx: Context) -> Verdict:
     dev = action.get("device")
     if dev not in DEVICES:
         return Verdict("REJECT", [R(f"unknown device '{dev}'", f"جهاز غير معروف: {dev}")])
+    if dev in ctx.absent:
+        name = {"fan": "مراوح", "heater": "دفاية", "curtain": "ستائر أو شبابيك يتحكم بها النظام",
+                "mist": "رذاذ", "alarm": "إنذار"}.get(dev, dev)
+        return Verdict("REJECT", [R(f"this house has no {dev} (owner's house profile)",
+                                    f"لا يوجد {name} في هذا العنبر حسب بيانات المزرعة")])
     if dev in FIXED:
         return Verdict("REJECT", [R("safety limits are fixed in the ESP32 and the rules engine; "
                                     "the agent cannot change them",

@@ -10,15 +10,15 @@
 import * as api from "../api.js";
 import { serverNow } from "../api.js";
 import { clock, esc, num } from "../format.js";
-import { APPROVAL_STATUS, CATEGORY, ackTime, actionStatus, decidedBy, describeAction, devicesLine,
+import { APPROVAL_STATUS, CATEGORY, DEVICES, ackTime, actionStatus, decidedBy, describeAction, devicesLine,
          problemText, reasonText, reasonsOf } from "../labels.js";
 import { LEVELS } from "../status.js";
 import { tip, icon, empty } from "../bits.js";
 
 const FILTERS = {
   all:      { label: "الكل",                  kinds: null },
-  actions:  { label: "الإجراءات",             kinds: ["action_executed", "action_rejected", "message_sent", "target_changed", "flock_age_set", "hold_step", "humidity_purge"] },
-  warnings: { label: "التحذيرات والموافقات",  kinds: ["deviation", "water_drop", "emergency_fallback", "agent_unavailable", "approval_requested", "approval_granted", "approval_rejected", "approval_expired", "approval_blocked", "goal_step_limit", "target_reached", "agent_idle"] },
+  actions:  { label: "الإجراءات",             kinds: ["action_executed", "action_rejected", "message_sent", "target_changed", "flock_age_set", "hold_step", "humidity_purge", "task_confirmed", "manual_assigned", "house_profile_saved", "demo_reset"] },
+  warnings: { label: "التحذيرات والموافقات",  kinds: ["deviation", "water_drop", "emergency_fallback", "agent_unavailable", "approval_requested", "approval_granted", "approval_rejected", "approval_expired", "approval_blocked", "goal_step_limit", "target_reached", "agent_idle", "approval_reminded", "approval_reassess"] },
   agent:    { label: "الأهداف والتقارير",     kinds: ["goal_received", "agent_step", "goal_finished", "report"] },
 };
 const RANGES = { 24: "24 ساعة", 72: "3 أيام", 168: "7 أيام" };
@@ -285,8 +285,28 @@ function describe(e, approvals) {
     case "report":
       return { ...base, type: "تقرير", tone: "cold", what: d.title || "تقرير", why: "",
         result: `<a href="#log" data-report="${e.id}">عرض</a>`, resultTone: "muted", html: true };
+    case "task_confirmed":
+      return { ...base, type: "العامل", tone: "muted",
+        what: `أكّد العامل: ${d.device === "worker_task" ? "مهمة" : (DEVICES[d.device] || "مهمة")}${d.action_id ? ` (#${d.action_id})` : ""}`,
+        why: d.note || "", result: "تم", resultTone: "ok" };
+    case "manual_assigned":
+      return { ...base, type: "العامل", tone: "warn", what: d.task_ar || `${DEVICES[d.device] || "جهاز"} يعمل باليد`,
+        why: "هذا الجهاز يعمل باليد في هذا العنبر حسب بيانات المزرعة", result: "بانتظار «تم» من العامل", resultTone: "muted" };
+    case "approval_reminded":
+      return { ...base, type: "موافقة", tone: "warn", what: `تذكير بالطلب #${d.approval_id}`,
+        why: d.minutes_left != null ? `بقي ${Math.round(d.minutes_left)} دقيقة على انتهاء المهلة` : "", result: "أُرسل التذكير", resultTone: "muted" };
+    case "approval_reassess":
+      return { ...base, type: "الوكيل", tone: "muted", what: `انتهت مهلة الطلب #${d.approval_id} فأعاد الوكيل تقييم القسم`,
+        why: d.second_time ? "مرة ثانية لنفس الطلب" : "", result: "الطلب نفسه لم يُنفَّذ", resultTone: "muted" };
+    case "house_profile_saved":
+      return { ...base, type: "العنبر", tone: "muted", what: "حُفظت بيانات العنبر", why: d.summary_ar || "",
+        result: "الوكيل والقواعد يعملان بها", resultTone: "ok" };
+    case "demo_reset":
+      return { ...base, type: "العرض", tone: "muted", what: "أُعيد العرض لبدايته",
+        why: `أُغلقت ${d.approvals || 0} موافقة و${(d.actions || 0) + (d.tasks || 0)} مهمة أو إجراء معلّق (باقية في السجل)`,
+        result: d.sim ? "أُعيدت المحاكاة لأولها" : "", resultTone: "ok" };
     default:
-      return { ...base, type: e.kind, tone: "muted", what: JSON.stringify(d).slice(0, 120), why: "", result: "", resultTone: "muted" };
+      return { ...base, type: "النظام", tone: "muted", what: "حدث في النظام", why: "", result: "", resultTone: "muted" };
   }
 }
 

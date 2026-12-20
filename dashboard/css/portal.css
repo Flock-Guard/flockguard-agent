@@ -2,10 +2,10 @@
 
 /* sign-in */
 .login-body { display: grid; place-items: center; grid-template-columns: 1fr; min-height: 100vh;
-  background: radial-gradient(900px 500px at 80% -10%, #1c4a4f 0%, #0f2a2e 55%, #0b1f22 100%); }
+  background: #13294b; }
 .login { width: min(420px, 92vw); display: grid; gap: 18px; padding: 24px 0; }
 .login-brand { display: flex; align-items: center; gap: 12px; color: #e8efee; justify-content: center; }
-.login-brand svg { width: 44px; height: 44px; color: #5fd0d8; }
+.login-brand svg { width: 44px; height: 44px; color: #7cc7cd; }
 .login-brand b { display: block; font: 700 24px/1.2 var(--font-head); }
 .login-brand span { color: #a9bfbe; font-size: 13px; }
 .login-card { display: grid; gap: 14px; padding: 26px; box-shadow: 0 20px 50px rgba(0,0,0,.35); }
@@ -84,7 +84,7 @@ tr.off td { opacity: .55; }
 .add-card[open] > summary { margin-bottom: 4px; }
 .add-inline { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 12px; }
 .add-inline > summary { font-size: 14px; }
-.plus { width: 24px; height: 24px; border-radius: 8px; background: rgba(11,110,120,.1); display: inline-grid; place-items: center;
+.plus { width: 24px; height: 24px; border-radius: 8px; background: rgba(15,124,134,.1); display: inline-grid; place-items: center;
   font: 700 17px/1 var(--font); transition: transform .15s; flex: none; }
 details[open] > summary .plus { transform: rotate(45deg); }
 
@@ -114,7 +114,7 @@ body.account-page .farm-pick, body.account-page .live, body.account-page .sys { 
   border-radius: 8px; background: #eef2f1; color: var(--primary); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 .login-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; color: #b9cfcd; font-size: 13px; }
 .login-points li { display: flex; gap: 10px; align-items: center; }
-.login-points li::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #5fd0d8; flex: none; }
+.login-points li::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #7cc7cd; flex: none; }
 .login-card .hint { margin: 0; }
 
 .phone-only { display: none !important; }
@@ -174,7 +174,7 @@ body.account-page .farm-pick, body.account-page .live, body.account-page .sys { 
 .filter-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .filter-bar input[type=search] { flex: 1; min-width: 220px; height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; font: inherit; background: #fff; }
 .house[data-house] { cursor: pointer; }
-.house[data-house]:focus-visible { outline: 3px solid rgba(11,110,120,.35); outline-offset: 2px; }
+.house[data-house]:focus-visible { outline: 3px solid rgba(15,124,134,.35); outline-offset: 2px; }
 .pending-dot { color: #b3261e; }
 .all-farms { display: inline-flex; align-items: center; height: 34px; padding: 0 12px; border-radius: 999px; background: #e3eeec; color: var(--primary);
   font-size: 13px; font-weight: 700; text-decoration: none; white-space: nowrap; }
@@ -187,6 +187,6 @@ body.account-page .farm-pick, body.account-page .live, body.account-page .sys { 
 .install-btn[hidden] { display: none; }
 dialog.install-help { border: 0; border-radius: 14px; padding: 18px 20px; max-width: 320px; direction: rtl; font: inherit; line-height: 1.7; }
 dialog.install-help::backdrop { background: rgba(0,0,0,.4); }
-dialog.install-help button { font: inherit; font-weight: 600; padding: 7px 18px; border: 0; border-radius: 9px; background: #0f2a2e; color: #fff; cursor: pointer; }
+dialog.install-help button { font: inherit; font-weight: 600; padding: 7px 18px; border: 0; border-radius: 9px; background: #13294b; color: #fff; cursor: pointer; }
 .login-install { max-width: 420px; margin: 12px auto 0; border-color: #9cc9bd; background: #f3faf7; color: #1f5f52; }
-.login-install:hover { background: #e3f3ee; color: #0f2a2e; }
+.login-install:hover { background: #e3f3ee; color: #13294b; }

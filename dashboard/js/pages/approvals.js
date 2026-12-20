@@ -15,6 +15,7 @@ import { clock, esc } from "../format.js";
 import { APPROVAL_STATUS, actionStatus, decidedBy, describeAction, reasonsOf } from "../labels.js";
 import * as api from "../api.js";
 import { tip, icon, empty } from "../bits.js";
+import { confirmBox } from "../ui.js";
 
 let root = null;
 let ctx = null;
@@ -33,28 +34,31 @@ export function render(el, state, context) {
   const pending = state.pending;
   const done = state.approvals.filter(ap => ap.status !== "pending");
 
+  const histOpen = root.querySelector("details.more-details")?.open;
   root.innerHTML = `
-    <div class="stack">
+    <div class="stack narrow">
       ${state.readOnly ? `<div class="notice tone-warn">${state.me?.role === "worker" ? "الموافقة والرفض من صلاحية المالك فقط. إذا كان هناك طلب عاجل فأبلغ المالك."
         : state.me?.role === "admin" ? "مدير المنصة يطّلع فقط: الموافقة من صلاحية مالك المزرعة."
         : "هذه اللوحة للعرض فقط: الموافقة والرفض من تيليجرام (حساب المالك)."}</div>` : ""}
 
       <section class="stack" aria-labelledby="apPendingTitle">
+        <p class="page-lead">قبل أي قرار حساس يتوقف الوكيل ويطلب موافقتك هنا وفي تيليجرام. لا يُنفَّذ شيء قبل موافقتك.</p>
         <div class="title-row"><h2 class="section-title" id="apPendingTitle">بانتظار قرارك</h2>${pending.length ? `<span class="count">${pending.length}</span>` : ""}
           ${tip("كل موافقة تخص إجراءً واحداً محدداً، ولها مهلة 30 دقيقة. لا يُنفَّذ شيء قبل الموافقة، والرفض لا يُنفّذ شيئاً. وعند الموافقة تُفحص القواعد مرة أخرى وفق الظروف الحالية.")}</div>
         ${pending.length
           ? pending.map(ap => pendingCard(ap, state.readOnly)).join("")
-          : `<div class="card">${empty("check", "لا توجد طلبات بانتظار قرارك", "تصل القرارات الحساسة (الفئة C) إلى هنا وإلى تيليجرام")}</div>`}
+          : `<div class="card">${empty("check", "لا توجد طلبات بانتظار قرارك", "عندما يحتاج الوكيل موافقتك يظهر الطلب هنا")}</div>`}
         ${[...notices.entries()].filter(([id]) => !pending.some(p => p.id === id))
           .map(([, n]) => `<div class="notice tone-${n.tone}">${esc(n.text)}</div>`).join("")}
       </section>
 
-      <section class="card" aria-labelledby="apHistTitle">
-        <header class="card-head-row"><h2 id="apHistTitle">${icon("task")}سجل الموافقات</h2>${done.length ? `<span class="count">${done.length}</span>` : ""}</header>
+      <details class="card more-details" aria-labelledby="apHistTitle">
+        <summary><span><b id="apHistTitle">القرارات السابقة</b><small>${done.length ? `${done.length} قرار` : "لا شيء بعد"}</small></span><span class="plus">+</span></summary>
         ${done.length ? historyTable(done) : empty("task", "لا توجد قرارات سابقة بعد")}
-      </section>
+      </details>
     </div>`;
 
+  if (histOpen) root.querySelector("details.more-details").open = true;
   root.querySelectorAll("[data-decide]").forEach(b => b.addEventListener("click", onDecide));
   tick();
   clearInterval(timer);
@@ -71,22 +75,22 @@ function pendingCard(ap, readOnly) {
   return `
     <article class="card request" data-expires="${ap.expires.getTime()}" data-id="${ap.id}">
       <header>
-        <span class="pill tone-hot">الفئة C · تحتاج موافقتك</span>
+        <span class="pill tone-hot">يحتاج موافقتك</span>
         <span class="countdown"><span class="muted">تنتهي خلال</span> <b class="num" data-countdown>--:--</b></span>
       </header>
       <h3>${esc(title)}</h3>
       <dl class="facts">
         ${act?.section ? `<div><dt>القسم</dt><dd>${esc(act.section)}</dd></div>` : ""}
-        ${a.reason ? `<div><dt>السبب</dt><dd>${esc(a.reason)}</dd></div>` : ""}
-        ${a.expected_effect ? `<div><dt>الأثر المتوقع</dt><dd>${esc(a.expected_effect)}</dd></div>` : ""}
+        ${a.reason ? `<div><dt>لماذا</dt><dd>${esc(a.reason)}</dd></div>` : ""}
+        ${a.expected_effect ? `<div><dt>ماذا سيحدث</dt><dd>${esc(a.expected_effect)}</dd></div>` : ""}
         <div><dt>طُلب</dt><dd><time>${clock(ap.time)}</time> · طلب #${ap.id}</dd></div>
       </dl>
       ${act ? "" : `<div class="notice tone-warn">تفاصيل الطلب غير متاحة، افتحه من تيليجرام. الموافقة معطّلة هنا لأنك لا ترى ما ستوافق عليه.</div>`}
       <div class="expired-note" hidden>انتهت المهلة: لم يُنفَّذ شيء، ولا يمكن الموافقة على هذا الطلب. يحتاج الوكيل إلى طلب جديد.</div>
       ${n ? `<div class="notice tone-${n.tone}">${esc(n.text)}</div>` : ""}
       <div class="actions"${readOnly ? " hidden" : ""}>
-        <button type="button" class="btn" data-decide="reject" data-id="${ap.id}" ${isBusy ? "disabled" : ""}>رفض</button>
-        <button type="button" class="btn primary" data-decide="approve" data-id="${ap.id}" data-device="${esc(a.device || "")}" ${isBusy || !act ? "disabled" : ""}>${isBusy ? "جارٍ الإرسال…" : "موافقة"}</button>
+        <button type="button" class="btn primary big-btn" data-decide="approve" data-id="${ap.id}" data-device="${esc(a.device || "")}" ${isBusy || !act ? "disabled" : ""}>${isBusy ? "جارٍ الإرسال…" : "موافقة"}</button>
+        <button type="button" class="btn big-btn" data-decide="reject" data-id="${ap.id}" ${isBusy ? "disabled" : ""}>رفض</button>
       </div>
     </article>`;
 }
@@ -119,7 +123,10 @@ async function onDecide(e) {
   const approve = btn.dataset.decide === "approve";
   const card = btn.closest(".request");
   const title = card.querySelector("h3").textContent;
-  if (!confirm(approve ? `الموافقة على: ${title}؟\nسيُنفَّذ الإجراء فوراً.` : `رفض: ${title}؟\nلن يُنفَّذ شيء.`)) return;
+  const sure = await confirmBox(approve
+    ? { title: "توافق على هذا الإجراء؟", text: `${title}. سيُنفَّذ فوراً.`, ok: "نعم، موافق" }
+    : { title: "ترفض هذا الإجراء؟", text: `${title}. لن يُنفَّذ شيء.`, ok: "نعم، ارفض", danger: true });
+  if (!sure) return;
 
   busy.add(id);
   card.querySelectorAll("[data-decide]").forEach(b => { b.disabled = true; });

@@ -3,6 +3,7 @@ plus a small HTTP API (FastAPI) for the web dashboard and for testing."""
 from __future__ import annotations
 
 import datetime as dt
+import json
 import logging
 import threading
 import time
@@ -12,8 +13,9 @@ from . import reference as ref
 from . import arabic as ar
 from .tg_format import bullets
 from . import flock_log
+from . import house
 from . import report
-from .actions import ActionRunner
+from .actions import WORKER_DEVICES, ActionRunner
 from .agent import Agent, OpenAICompatLLM
 from .bus import MqttBus, SimBus
 from .config import Config
@@ -24,6 +26,20 @@ from .tools import Toolbox
 from .weather import FixedWeather, OpenMeteo
 
 log = logging.getLogger("flockguard")
+
+
+def llm_error_kind(e: Exception) -> str:
+    """Why the language model failed, in words the health strip can show: credit, key, network, other."""
+    status = getattr(e, "status_code", None)
+    text = str(e).lower()
+    if status == 402 or "insufficient" in text or "balance" in text or "quota" in text:
+        return "credit"
+    if status in (401, 403):
+        return "key"
+    name = type(e).__name__.lower()
+    if "connection" in name or "timeout" in name or status in (502, 503, 504):
+        return "network"
+    return "other"
 
 
 URGENT_LEVELS = ("critical", "fault")   # never held back by the follow-up wait
@@ -51,15 +67,17 @@ class Gateway:
                                    else FixedWeather())
         self.bus.on_reading(self._store_reading)
         self._restore_device_state()
+        self.profile = self._load_profile()
         self.runner = ActionRunner(self.db, self.bus, self.notifier, self.context, cfg.approval_timeout_min)
         self.runner.on_expired = self.reassess_after_expiry
+        self.runner.device_mode = lambda dev, sec: house.device_mode(self.profile, dev, sec)
         self._normal_since: dict[str, float] = {}   # section -> since when it reads normal
         self._reasked: dict[tuple, float] = {}       # (section, device) -> when a request for it last expired
         self.tools = Toolbox(self.db, self.runner, self.weather, self.notifier, lambda: self.age_days(), cfg.sections,
                              target_provider=lambda: self.target_override(), birds=cfg.birds_per_section,
                              tank_capacity_l=cfg.tank_capacity_l, tank_low_fraction=cfg.tank_low_fraction,
                              latest_provider=lambda s: self.latest(s),
-                             tank_map=cfg.tank_map(), house=cfg.house_profile(),
+                             tank_map=cfg.tank_map(), house=self.house_facts(),
                              telegram=isinstance(self.notifier, TelegramNotifier),
                              flock_log_provider=lambda: flock_log.summary(self))
         if llm is None and cfg.llm_api_key:
@@ -72,8 +90,114 @@ class Gateway:
         self._reached: dict[str, bool] = {}        # the agent was told this section reached the target
         self._purge: dict[str, dict] = {}          # humidity purge per section: phase idle/heat/vent
         self._last_viewer = 0.0                    # last request from an open page (X-FG-Viewer)
+        # the language model's last answer: ok, or why it failed (for the health strip)
+        self.llm_state: dict = {"last_ok": None, "last_error": None, "error_kind": None, "error_ts": None}
         self._idle_logged = 0.0
         self._stop = threading.Event()
+
+    # -- health (the dashboard's strip) and the demo reset ---------------------------------
+    def health(self) -> dict:
+        """Is each part working? For people: what still works when something is down."""
+        now = time.time()
+        secs = {}
+        for s in self._sections():
+            r = self.db.latest(s)
+            secs[s] = {"age_s": round(now - r["ts"]) if r else None, "ok": bool(r and r.get("ok", 1))}
+        ages = [v["age_s"] for v in secs.values() if v["age_s"] is not None]
+        newest = min(ages) if ages else None
+        bus_ok = getattr(self.bus, "connected", True)
+        stale = self.stale_s()
+        readings = ("none" if newest is None else "stale" if newest > stale
+                    else "partial" if len(ages) < len(secs) or max(ages) > stale else "ok")
+        w = self.weather
+        om = w if isinstance(w, OpenMeteo) else getattr(w, "om", None)
+        if om is None:
+            weather = {"state": "offline_source", "source": "fixed" if isinstance(w, FixedWeather) else "simulation"}
+        elif om.last_error and om.using_stale:
+            weather = {"state": "stale", "source": "open-meteo", "last_ok_s": round(now - om.last_ok) if om.last_ok else None}
+        elif om.last_error:
+            weather = {"state": "down", "source": "open-meteo", "error": om.last_error}
+        else:
+            weather = {"state": "ok" if om.last_ok else "unknown", "source": "open-meteo",
+                       "last_ok_s": round(now - om.last_ok) if om.last_ok else None}
+        st = self.llm_state
+        if self.agent is None:
+            llm = {"state": "off"}
+        elif st["last_error"] and (not st["last_ok"] or st["error_ts"] > st["last_ok"]):
+            llm = {"state": "down", "kind": st["error_kind"], "since_s": round(now - st["error_ts"])}
+        else:
+            llm = {"state": "ok" if st["last_ok"] else "unknown",
+                   "last_ok_s": round(now - st["last_ok"]) if st["last_ok"] else None}
+        return {"gateway": {"state": "ok", "time": now}, "bus": {"state": "ok" if bus_ok else "down",
+                "kind": "mqtt" if isinstance(self.bus, MqttBus) else "sim"},
+                "readings": {"state": readings, "newest_s": newest, "sections": secs},
+                "weather": weather, "llm": llm,
+                "agent": {"watched": self.watched(), "needs_viewer": self.cfg.agent_needs_viewer},
+                "rules": {"state": "ok"}, "demo": self.cfg.demo}
+
+    def demo_reset(self) -> dict:
+        """FG_DEMO only: a clean start for the next judge. Open approvals and tasks are closed (kept in the
+        log as cancelled), the rate limits and the monitor's memory start again, the target goes back to
+        the handbook, and the simulated house is told to reset."""
+        now = time.time()
+        out = self.db.demo_reset(now)
+        for d in (self._normal_since, self._reasked, self._last_trigger, self._last_level, self._repeats,
+                  self._last_side, self._reached, self._purge):
+            d.clear()
+        self.runner._reminded.clear()
+        sim = False
+        client = getattr(self.bus, "client", None)
+        if client is not None:
+            import json as _json
+            for topic in ("flockguard/house/control", "flockguard/sim/control"):
+                client.publish(topic, _json.dumps({"reset": True}), qos=1)
+            sim = True
+        self.db.log("demo_reset", None, **out, sim=sim)
+        return {**out, "sim_reset": sim}
+
+    # -- the owner's house profile ---------------------------------------------------
+    def _load_profile(self) -> dict:
+        """The saved profile, else FG_HOUSE_PROFILE (a ready demo profile), else one built from the env."""
+        base = house.default_profile(self.cfg)
+        saved = self.db.get_setting(house.KEY)
+        configured = saved is not None
+        if saved is None:
+            seed = house.load_seed(house.seed_path())
+            if seed is not None:
+                saved, configured = seed, True
+        p = base
+        if saved:
+            try:
+                p = house.validate(saved, base, self._sections())
+            except house.ProfileError as e:
+                log.warning("house profile ignored: %s", e)
+                configured = False
+        p["configured"] = configured
+        house.apply(self.cfg, p)
+        return p
+
+    def _sections(self) -> list[str]:
+        return [x.strip() for x in self.cfg.sections if x.strip()]
+
+    def save_profile(self, new: dict) -> dict:
+        """The owner's setup wizard / settings page. Raises house.ProfileError (Arabic) if a value is wrong."""
+        cur = {k: v for k, v in self.profile.items() if k != "configured"}
+        p = house.validate(new, cur, self._sections())
+        self.db.set_setting(house.KEY, p)
+        p["configured"] = True
+        house.apply(self.cfg, p)
+        self.profile = p
+        self.tools.house = self.house_facts()
+        self.tools.birds = self.cfg.birds_per_section
+        self.tools.tank_capacity_l = self.cfg.tank_capacity_l
+        self.tools.retune_tank()
+        self.db.log("house_profile_saved", None, summary_ar=house.summary_ar(p))
+        return p
+
+    def house_facts(self) -> list[str]:
+        """What the agent is told about this house: the owner's profile, then the layout facts from env."""
+        facts = house.facts(self.profile) if self.profile.get("configured") else []
+        return facts + self.cfg.house_profile()
 
     # -- storage ----------------------------------------------------------------
     def _store_reading(self, section: str, r: dict) -> None:
@@ -135,7 +259,9 @@ class Gateway:
                        recent=self.db.recent_actions(section, time.time() - 7200) if section else [],   # 2 h: task kinds
                        heater_sections=tuple(self.cfg.heaters()), section=section,
                        heater_levels=self.cfg.heater_levels, has_fans=self.cfg.fan_role != "none",
-                       time_scale=self.cfg.time_scale)
+                       time_scale=self.cfg.time_scale,
+                       absent=tuple(d for d in ("heater", "curtain", "mist", "alarm")
+                                    if house.device_mode(self.profile, d, section) == "none"))
 
     # -- humidity purge -----------------------------------------------------------
     def purge_step(self, s: str) -> bool:
@@ -231,6 +357,8 @@ class Gateway:
         like a thermostat in small steps; each step still goes through the rules engine."""
         if not self.cfg.hold_control or (self.cfg.heaters() and s not in self.cfg.heaters()):
             return None
+        if house.device_mode(self.profile, "heater", s) != "auto":
+            return None          # a stove fed by hand: the agent asks the worker, the gateway doesn't nudge it
         reading = self.latest(s)
         if not reading or not reading.get("ok", True) or reading.get("stale_min") or reading.get("temp") is None:
             return None
@@ -289,8 +417,10 @@ class Gateway:
                     "unavailable": True, "idle": True}
         try:
             res = self.agent.run(goal, source)
+            self.llm_state.update(last_ok=time.time(), last_error=None, error_kind=None)
         except Exception as e:                       # e.g. DeepSeek unreachable: the monitor must go on
             log.warning("agent run failed: %s", e)
+            self.llm_state.update(last_error=type(e).__name__, error_kind=llm_error_kind(e), error_ts=time.time())
             self.db.log("agent_unavailable", None, source=source, error=type(e).__name__, goal=goal[:200])
             return {"answer": f"the agent could not run ({type(e).__name__})", "trace": [], "unavailable": True}
         if res.get("skipped"):
@@ -548,6 +678,15 @@ try:  # request bodies for the HTTP API (module level so FastAPI can resolve the
         note: str | None = None
         flock: str = "current"
         source: str = "dashboard"
+        weights: list[float] | None = None     # kind "weight": each bird of the sample, in grams
+        client_id: str | None = None           # made by the phone: the same entry sent twice is stored once
+
+    class HouseIn(BaseModel):
+        profile: dict
+
+    class Done(BaseModel):
+        note: str | None = None
+        by: str = "worker"
 except ImportError:  # pragma: no cover - pydantic comes with fastapi
     pass
 
@@ -597,7 +736,59 @@ def create_api(gw: Gateway):
 
     @api.get("/actions")
     def actions():
-        return strip_pages(gw.db.actions())   # older texts may cite pages
+        """Each worker item (a worker task, or a command for a device this house works by hand) carries
+        todo (still open), task_ar (what to do) and confirmed_at."""
+        out = []
+        for a in strip_pages(gw.db.actions()):   # older texts may cite pages
+            worker = a["device"] in WORKER_DEVICES and a["status"] == "done"
+            if a["status"] == "assigned" or worker or a.get("confirmed_at"):
+                try:
+                    d = json.loads(a.get("detail") or "{}")
+                except ValueError:
+                    d = {}
+                a["task_ar"] = d.get("task_ar") or (str(d.get("value") or "") if worker else None)
+                a["todo"] = a["status"] == "assigned" or (worker and not a.get("confirmed_at"))
+            out.append(a)
+        return out
+
+    @api.post("/actions/{action_id}/done", dependencies=[Depends(need_token)])
+    def action_done(action_id: int, d: Done | None = None):
+        d = d or Done()
+        out = gw.runner.confirm(action_id, by=d.by if d.by in ("worker", "owner") else "worker", note=d.note)
+        if not out["ok"]:
+            raise HTTPException(out["code"], out["message"])
+        return {"id": action_id, "status": "done"}
+
+    @api.get("/impact")
+    def impact(days: int = 14):
+        """The impact measures per day for the dashboard's «الأثر» page (only what was measured or entered)."""
+        return report.impact(gw, days)
+
+    @api.get("/health")
+    def health():
+        """Gateway, device bus, readings, weather, language model: working or not (the dashboard's strip)."""
+        return gw.health()
+
+    @api.post("/demo/reset", dependencies=[Depends(need_token)])
+    def demo_reset():
+        if not gw.cfg.demo:
+            raise HTTPException(404, "إعادة العرض متاحة في المحاكاة فقط")
+        return gw.demo_reset()
+
+    @api.get("/house")
+    def house_get():
+        """The owner's house profile (setup wizard). configured=false until the owner saves it once."""
+        p = dict(gw.profile)
+        return {"configured": p.pop("configured", False), "sections": gw._sections(), "profile": p,
+                "summary_ar": house.summary_ar(p)}
+
+    @api.post("/house", dependencies=[Depends(need_token)])
+    def house_post(h: HouseIn):
+        try:
+            gw.save_profile(h.profile)
+        except house.ProfileError as e:
+            raise HTTPException(422, e.ar)
+        return house_get()
 
     @api.get("/approvals")
     def approvals(status: str | None = None):
@@ -643,7 +834,8 @@ def create_api(gw: Gateway):
     def flock_add(e: FlockEntry):
         try:
             return flock_log.add(gw, e.kind, e.value, e.source, section=e.section, day=e.day,
-                                 unit=e.unit, note=e.note, flock=e.flock)
+                                 unit=e.unit, note=e.note, flock=e.flock, weights=e.weights,
+                                 client_id=e.client_id)
         except flock_log.FlockLogError as err:
             raise HTTPException(422, str(err))
 

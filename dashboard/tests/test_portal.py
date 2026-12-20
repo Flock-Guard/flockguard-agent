@@ -209,6 +209,59 @@ class PortalTest(unittest.TestCase):
         self.assertNotEqual(st_admin_log[0], 403, "the admin may log too")
         self.assertEqual(json.loads(FakeGateway.last_body)["source"], "owner", "the admin logs as the owner")
 
+        # weight samples: the worker weighs too, as "worker"
+        st, _ = worker.req("POST", h1, {"kind": "weight", "weights": [410, 395, 430], "section": "2", "source": "owner"})
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(FakeGateway.last_body)["source"], "worker")
+        self.assertEqual(json.loads(FakeGateway.last_body)["weights"], [410, 395, 430])
+
+        # worker tasks: owner, admin and worker press «تم»; only that path under /actions is written
+        hp = f"/farms/h{ha1['id']}"
+        FakeGateway.seen.clear()
+        self.assertEqual(worker.req("POST", hp + "/actions/5/done", {"note": "x"})[0], 200)
+        self.assertIn(("POST", "/actions/5/done", "SECRET-A", "A"), FakeGateway.seen, "forwarded with the house's token")
+        self.assertEqual(json.loads(FakeGateway.last_body)["by"], "worker", "the portal says who confirmed, by role")
+        self.assertEqual(ownerA.req("POST", hp + "/actions/6/done", {})[0], 200)
+        self.assertNotEqual(admin.req("POST", hp + "/actions/7/done", {})[0], 403)
+        self.assertEqual(json.loads(FakeGateway.last_body)["by"], "owner", "the admin confirms as the owner")
+        self.assertEqual(worker.req("POST", hp + "/actions/5", {})[0], 404)
+        self.assertEqual(ownerA.req("POST", hp + "/actions/x/done", {})[0], 404)
+
+        # the house settings: everyone with the house reads them, only the owner (and the admin) saves
+        self.assertEqual(worker.req("GET", hp + "/house")[0], 200)
+        FakeGateway.seen.clear()
+        self.assertEqual(worker.req("POST", hp + "/house", {"profile": {"birds": 10}})[0], 403, "a worker never changes the house")
+        self.assertFalse([x for x in FakeGateway.seen if x[0] == "POST"], "nothing reached the gateway")
+        self.assertEqual(ownerA.req("POST", hp + "/house", {"profile": {"birds": 1500}})[0], 200)
+        self.assertIn(("POST", "/house", "SECRET-A", "A"), FakeGateway.seen)
+        self.assertNotEqual(admin.req("POST", hp + "/house", {"profile": {"birds": 1500}})[0], 403)
+        self.assertEqual(ownerA.req("POST", f"/farms/h{hb1['id']}/house", {"profile": {}})[0], 404, "another customer's house")
+        acts = {a["action"] for a in ownerA.req("GET", "/api/audit")[1]}
+        self.assertTrue({"house.saved", "task.done"} <= acts, acts)
+
+        # «الأثر»: the owner and the admin; the worker gets 404 and nothing is forwarded
+        FakeGateway.seen.clear()
+        self.assertEqual(worker.req("GET", hp + "/impact?days=14")[0], 404)
+        self.assertFalse([x for x in FakeGateway.seen if x[1].startswith("/impact")], "nothing reached the gateway")
+        self.assertEqual(ownerA.req("GET", hp + "/impact?days=14")[0], 200)
+        self.assertIn(("GET", "/impact?days=14", None, "A"), FakeGateway.seen)
+        self.assertEqual(admin.req("GET", hp + "/impact?days=7")[0], 200)
+
+        # system health: every role reads it
+        for who in (worker, ownerA, admin):
+            self.assertEqual(who.req("GET", hp + "/health")[0], 200)
+        # «إعادة العرض»: the platform admin only; owners and workers don't even see the path
+        FakeGateway.seen.clear()
+        self.assertEqual(worker.req("POST", hp + "/demo/reset", {})[0], 404)
+        self.assertEqual(ownerA.req("POST", hp + "/demo/reset", {})[0], 404)
+        self.assertEqual(ownerA.req("GET", hp + "/demo/reset")[0], 404)
+        self.assertFalse([x for x in FakeGateway.seen if x[1].startswith("/demo")], "nothing reached the gateway")
+        self.assertEqual(admin.req("POST", hp + "/demo/reset", {})[0], 200)
+        self.assertIn(("POST", "/demo/reset", "SECRET-A", "A"), FakeGateway.seen, "forwarded with the house's token")
+        self.assertEqual(admin.req("GET", hp + "/demo/reset")[0], 404, "a reset is a POST only")
+        acts = {a["action"] for a in admin.req("GET", "/api/audit")[1]}
+        self.assertIn("demo.reset", acts)
+
         # the owner gives the worker farm A2 too, at once
         uid = w["id"]
         self.assertEqual(ownerA.req("POST", f"/api/team/{uid}", {"farm_ids": [fa1["id"], fa2["id"]]})[0], 200)

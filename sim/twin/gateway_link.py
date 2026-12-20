@@ -222,6 +222,7 @@ def main():
         "FG_MONITOR_PERIOD_S": str(args.monitor_s), "FG_FOLLOWUP_MIN": str(args.followup_min),
         "FG_DB_PATH": str(db_path),
         "FG_HOST": "127.0.0.1", "FG_PORT": str(args.api_port),
+        "FG_DEMO": "1",                      # the admin's «إعادة العرض» button (POST /demo/reset)
     }
     # So the gateway's water figures (GET /water, the agent, the dashboard) match this house:
     # birds per section for the Aviagen expectation, and the real tank size for the tank %.
@@ -241,6 +242,31 @@ def main():
         # the weather stays the simulation's "outside" (the room), through SimWeather below
         overrides.update(prof.layout_env())
         print(f"profile {prof.path.name}: " + ", ".join(f"{k}={v}" for k, v in prof.layout_env().items()), flush=True)
+    # The owner's house profile (the dashboard's setup wizard) for this simulated house, so the demo
+    # starts configured; whatever the owner saves later on the dashboard is kept in the gateway's DB.
+    if not os.environ.get("FG_HOUSE_PROFILE"):
+        secs = [x.strip() for x in args.sections.split(",") if x.strip()]
+        birds = int(cfg.get("flock", {}).get("birds", 350 * len(secs)))
+        if prof is not None:                 # the mock-up as built: one lamp on section 1, mixing fans, one tank
+            birds = int(prof.layout_env().get("FG_BIRDS_PER_SECTION", 2)) * len(secs)
+            demo = {"house_type": "open", "birds": birds,
+                    "heating": {"fuel": "electric", "mode": "auto", "levels": 1, "sections": secs[:1]},
+                    "windows": {"mode": "auto"}, "fans": {"mode": "auto", "count": 2}, "mist": {"mode": "auto"},
+                    "pads": {"mode": "none"}, "alarm": {"mode": "auto"},
+                    "water": {"mode": "sensor", "capacity_l": float(prof.layout_env().get("FG_TANK_CAPACITY_L", 1.5)),
+                              "sections": secs[:1]}}
+        else:                                # the 3D house: windows ventilate, a stove per sector, a tank per sector
+            fans = int(cfg.get("fans", {}).get("count", 0))
+            demo = {"house_type": "open", "birds": birds,
+                    "heating": {"fuel": "diesel", "mode": "auto",
+                                "levels": int(cfg.get("heater", {}).get("levels", 3)), "sections": secs},
+                    "windows": {"mode": "auto"}, "fans": {"mode": "auto" if fans else "none", "count": fans},
+                    "mist": {"mode": "auto"}, "pads": {"mode": "none"}, "alarm": {"mode": "auto"},
+                    "water": {"mode": "sensor", "capacity_l": float(cfg.get("tank", {}).get("capacity_l", 20)),
+                              "sections": secs}}
+        pf = db_path.with_name(db_path.stem + "_profile.json")
+        pf.write_text(json.dumps(demo, ensure_ascii=False, indent=1), encoding="utf-8")
+        overrides["FG_HOUSE_PROFILE"] = str(pf)
     if not args.telegram:
         overrides.update({"FG_TELEGRAM_TOKEN": "", "FG_OWNER_CHAT_ID": ""})
     if args.no_llm:

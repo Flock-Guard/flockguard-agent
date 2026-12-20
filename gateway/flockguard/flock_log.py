@@ -3,6 +3,9 @@
 - mortality: dead birds the worker removes, entered daily (dashboard or Telegram «نفوق 3»)
 - night_visit: the owner's night visits (button or Telegram «زيارة»)
 - fuel / electricity: used per flock, entered by the owner (from bills or fuel bought)
+- weight: a sample of birds weighed by the worker or the owner (each bird in grams); the gateway works
+  out the average, the spread (CV %) and the uniformity, and compares the average with the Aviagen
+  Performance Objectives 2022 weight for the flock's age
 - past flocks: rough numbers for the last flocks, from the owner's memory, so this flock
   has something to be compared with ("past-1" = the flock before this one)
 
@@ -12,13 +15,18 @@ No names or personal data: an entry records the role that made it (owner/worker)
 from __future__ import annotations
 
 import datetime as dt
+import json
+import math
 import re
 
-KINDS = {"mortality", "night_visit", "fuel", "electricity"}
+KINDS = {"mortality", "night_visit", "fuel", "electricity", "weight"}
 FUEL_UNITS = {"diesel_l": "لتر مازوت", "coal_kg": "كغ فحم", "gas_kg": "كغ غاز", "wood_kg": "كغ حطب"}
 SOURCES = {"owner", "worker", "dashboard", "telegram:owner", "telegram:worker"}
-WORKER_KINDS = {"mortality"}              # a worker only enters deaths
-LIMITS = {"mortality": 20000, "night_visit": 1, "fuel": 100000, "electricity": 1000000}
+WORKER_KINDS = {"mortality", "weight"}    # a worker enters deaths and weight samples
+LIMITS = {"mortality": 20000, "night_visit": 1, "fuel": 100000, "electricity": 1000000, "weight": 6000}
+WEIGHT_MIN_G, WEIGHT_MAX_G = 20, 6000       # a day-old chick is ~40 g, a 56-day bird under 5 kg
+SAMPLE_MAX = 300
+UNIFORM_BAND = 0.10                       # uniformity: birds within ±10 % of the sample's average
 PAST = re.compile(r"^past-[1-5]$")
 
 
@@ -30,14 +38,54 @@ def current_flock(gw) -> str:
     return gw.cfg.flock_start_date or "current"
 
 
+def weight_stats(weights: list[float]) -> dict:
+    """n, average, CV % and uniformity % (share of birds within ±10 % of the average)."""
+    n = len(weights)
+    mean = sum(weights) / n
+    sd = math.sqrt(sum((w - mean) ** 2 for w in weights) / (n - 1)) if n > 1 else 0.0
+    within = sum(1 for w in weights if abs(w - mean) <= UNIFORM_BAND * mean)
+    return {"n": n, "mean_g": round(mean), "min_g": round(min(weights)), "max_g": round(max(weights)),
+            "cv_pct": round(100 * sd / mean, 1) if n > 1 else None,
+            "uniformity_pct": round(100 * within / n) if n > 1 else None}
+
+
+def _check_weights(weights) -> list[float]:
+    if not isinstance(weights, list) or not weights:
+        raise FlockLogError("أدخل وزن طير واحد على الأقل")
+    if len(weights) > SAMPLE_MAX:
+        raise FlockLogError(f"العيّنة أكبر من {SAMPLE_MAX} طير")
+    out = []
+    for i, w in enumerate(weights, 1):
+        try:
+            w = float(w)
+        except (TypeError, ValueError):
+            raise FlockLogError(f"الوزن رقم {i} ليس رقماً") from None
+        if not WEIGHT_MIN_G <= w <= WEIGHT_MAX_G:
+            raise FlockLogError(f"الوزن رقم {i} ({w:g} غ) غير معقول: يجب أن يكون بين {WEIGHT_MIN_G} و{WEIGHT_MAX_G} غرام")
+        out.append(w)
+    return out
+
+
 def add(gw, kind: str, value: float, source: str, section: str | None = None, day: str | None = None,
-        unit: str | None = None, note: str | None = None, flock: str = "current") -> dict:
+        unit: str | None = None, note: str | None = None, flock: str = "current",
+        weights: list | None = None, client_id: str | None = None) -> dict:
+    client_id = (str(client_id).strip()[:64] or None) if client_id else None
+    if client_id:
+        old = gw.db.flock_entry_by_client(client_id)
+        if old:                     # the phone sent it again (its first answer was lost on a weak network)
+            return {"id": old["id"], "duplicate": True, "summary": summary(gw)}
     if kind not in KINDS:
         raise FlockLogError("نوع القيد غير معروف")
     if source not in SOURCES:
         raise FlockLogError("مصدر القيد غير معروف")
     if source.endswith("worker") and kind not in WORKER_KINDS:
-        raise FlockLogError("العامل يسجّل النفوق فقط")
+        raise FlockLogError("العامل يسجّل النفوق وأوزان العيّنة فقط")
+    data = None
+    if kind == "weight":
+        if flock not in ("current", "", None):
+            raise FlockLogError("أوزان العيّنة للفوج الحالي فقط")
+        data = _check_weights(weights if weights is not None else [value])
+        value = weight_stats(data)["mean_g"]
     past = bool(PAST.match(flock or ""))
     if past and kind == "night_visit":
         raise FlockLogError("زيارات الليل للفوج الحالي فقط")
@@ -51,7 +99,7 @@ def add(gw, kind: str, value: float, source: str, section: str | None = None, da
         raise FlockLogError("يجب أن تكون القيمة رقماً") from None
     if kind == "night_visit":
         value = 1.0
-    if value < 0 or value > LIMITS[kind] or (kind == "mortality" and value != int(value)):
+    if kind != "weight" and (value < 0 or value > LIMITS[kind] or (kind == "mortality" and value != int(value))):
         raise FlockLogError("القيمة غير معقولة" if kind != "mortality" else "يجب أن يكون عدد النافق رقماً صحيحاً معقولاً")
     if kind == "mortality" and value == 0:
         raise FlockLogError("لا داعي لتسجيل صفر")
@@ -64,6 +112,8 @@ def add(gw, kind: str, value: float, source: str, section: str | None = None, da
             raise FlockLogError("اختر نوع الوقود: مازوت أو فحم أو غاز أو حطب")
     elif kind == "electricity":
         unit = "kwh"
+    elif kind == "weight":
+        unit = "g"
     else:
         unit = None
     today = dt.date.today()
@@ -83,7 +133,8 @@ def add(gw, kind: str, value: float, source: str, section: str | None = None, da
     note = (note or "").strip()[:200] or None
     fid = flock if past else current_flock(gw)
     eid = gw.db.add_flock_entry(day=day, flock=fid, kind=kind, value=value, source=source,
-                                section=str(section) if section else None, unit=unit, note=note)
+                                section=str(section) if section else None, unit=unit, note=note, data=data,
+                                client_id=client_id)
     return {"id": eid, "summary": summary(gw)}
 
 
@@ -129,6 +180,7 @@ def summary(gw) -> dict:
             pt = _totals(pr)
             past.append({"flock": f"past-{i}", **pt, "note": next((r["note"] for r in pr if r["note"]), None)})
     past_m = [p["mortality"] for p in past if p["mortality"]]
+    weights = weights_summary(gw, [r for r in rows if r["kind"] == "weight"])
     return {
         "flock": fid, "age_days": gw.age_days(), "birds": n, "birds_per_section": gw.cfg.birds_per_section,
         "mortality": {
@@ -139,10 +191,55 @@ def summary(gw) -> dict:
         "night_visits": {"week": sum(1 for r in rows if r["kind"] == "night_visit" and r["day"] >= week_ago),
                          "flock": t["night_visits"]},
         "fuel": t["fuel"], "electricity_kwh": t["electricity_kwh"],
+        "weights": weights,
         "past": past,
         "entries": [{k: r[k] for k in ("id", "day", "kind", "section", "value", "unit", "source", "note")}
                     for r in rows[-60:]][::-1],
     }
+
+
+def _age_on(gw, day: str) -> float | None:
+    """The flock's age on that day (None if the flock start isn't known: then today's age is used)."""
+    start = gw.cfg.flock_start_date
+    if not start:
+        return None
+    return (dt.date.fromisoformat(day) - dt.date.fromisoformat(start)).days
+
+
+def weights_summary(gw, rows: list[dict]) -> dict:
+    """The latest weight sample with its statistics and the Aviagen target, and up to 30 past samples."""
+    from . import reference as ref
+    hist = []
+    for r in rows:
+        try:
+            ws = json.loads(r.get("data") or "null") or [r["value"]]
+        except (TypeError, ValueError):
+            ws = [r["value"]]
+        st = weight_stats([float(w) for w in ws])
+        age = _age_on(gw, r["day"])
+        if age is None:
+            age = gw.age_days()
+        age = max(0, min(56, round(age)))
+        target = round(ref.body_weight_g(age))
+        hist.append({"id": r["id"], "day": r["day"], "section": r["section"], "age_days": age, **st,
+                     "target_g": target, "diff_pct": round(100 * (st["mean_g"] - target) / target, 1),
+                     "source": r["source"]})
+    latest = hist[-1] if hist else None
+    return {"latest": latest,
+            "history": [{k: h[k] for k in ("day", "n", "mean_g", "target_g", "section")} for h in hist[-30:]],
+            "source": "Aviagen, Indian River Broiler Performance Objectives 2022 (p. 4)"}
+
+
+def weight_line(w: dict) -> str | None:
+    """Arabic: «الوزن: متوسط 1,050 غ من 30 طيراً (المستهدف 1,120 غ، أقل بـ6%)، التجانس 80%»."""
+    if not w:
+        return None
+    d = w["diff_pct"]
+    cmp = "مطابق للمستهدف" if abs(d) < 1 else (f"أقل بـ{abs(d):g}%" if d < 0 else f"أعلى بـ{d:g}%")
+    line = (f"الوزن: متوسط {w['mean_g']:,} غ من {w['n']} طير (يوم {w['age_days']}؛ المستهدف {w['target_g']:,} غ، {cmp})")
+    if w.get("uniformity_pct") is not None:
+        line += f"، التجانس {w['uniformity_pct']}%"
+    return line
 
 
 def report_lines(s: dict) -> list[str]:
@@ -160,6 +257,9 @@ def report_lines(s: dict) -> list[str]:
         energy.append(f"{s['electricity_kwh']:g} كيلوواط ساعي")
     if energy:
         lines.append("الطاقة للفوج: " + "، ".join(energy))
+    wl = weight_line((s.get("weights") or {}).get("latest"))
+    if wl:
+        lines.append(wl)
     return lines
 
 

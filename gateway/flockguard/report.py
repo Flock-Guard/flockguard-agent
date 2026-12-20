@@ -26,6 +26,107 @@ def hours_outside_band(rows: list[dict], target: float, band: float = ref.TEMP_B
     return round(secs / 3600, 2)
 
 
+def band_hours(rows: list[dict], target: float, band: float = ref.TEMP_BAND) -> tuple[float, float]:
+    """(hours outside the band, hours with readings) for one run of readings."""
+    out = seen = 0.0
+    for a, b in zip(rows, rows[1:]):
+        t = a.get("temp")
+        if t is None or not a.get("ok", 1):
+            continue
+        gap = min(b["ts"] - a["ts"], MAX_GAP_S)
+        seen += gap
+        if abs(t - target) > band:
+            out += gap
+    return round(out / 3600, 2), round(seen / 3600, 2)
+
+
+def impact(gw, days: int = 14) -> dict:
+    """The impact page (proposal Table 11), per day where it can be: hours outside the target band,
+    response time, deaths against past flocks, weight against Aviagen, energy, night visits.
+    Only what was measured or entered; the rest is listed in not_measured."""
+    import datetime as dt
+
+    days = max(1, min(int(days), 60))
+    today = dt.date.today()
+    first = today - dt.timedelta(days=days - 1)
+    since = time.mktime(first.timetuple())
+    override = gw.target_override()
+    start = gw.cfg.flock_start_date and dt.date.fromisoformat(gw.cfg.flock_start_date)
+    per_day: dict[str, dict] = {}
+    for s in gw.cfg.sections:
+        rows = gw.db.history(s, (time.time() - since) / 3600)
+        by: dict[str, list] = {}
+        for r in rows:
+            by.setdefault(dt.date.fromtimestamp(r["ts"]).isoformat(), []).append(r)
+        for day, rs in by.items():
+            if start:
+                age = (dt.date.fromisoformat(day) - start).days
+            else:
+                age = gw.age_days() - (today - dt.date.fromisoformat(day)).days
+            if age < 0:
+                continue
+            target = override if override is not None else ref.target_temp(age)
+            out, seen = band_hours(rs, target)
+            d = per_day.setdefault(day, {"day": day, "age_days": round(age), "target_c": target, "by_section": {}})
+            d["by_section"][s] = {"hours_outside": out, "hours_measured": seen}
+    daily = []
+    for day in sorted(per_day):
+        d = per_day[day]
+        secs = list(d["by_section"].values())
+        d["hours_outside"] = round(sum(x["hours_outside"] for x in secs) / len(secs), 2)   # house average
+        d["hours_outside_worst"] = max(x["hours_outside"] for x in secs)
+        d["hours_measured"] = round(sum(x["hours_measured"] for x in secs) / len(secs), 2)
+        daily.append(d)
+    rt = [m for s in gw.cfg.sections for m in response_minutes(gw.db, s, since)]
+    rt.sort()
+    acts = [a for a in gw.db.actions(5000) if a["ts"] >= since]
+    worker = [a for a in acts if a["device"] in ("worker_task", "feed_schedule", "isolate_section")
+              or a["status"] == "assigned" or a.get("confirmed_at")]
+    fl = flock_log.summary(gw)
+    per_m: dict[str, int] = {}
+    for e in gw.db.flock_entries(fl["flock"]):
+        if e["kind"] == "mortality":
+            per_m[e["day"]] = per_m.get(e["day"], 0) + int(e["value"])
+    age_now = int(gw.age_days())
+    curve_to = min(56, max(age_now + 7, 14))
+    w = fl.get("weights") or {}
+    out = {
+        "days": days, "from": first.isoformat(), "to": today.isoformat(), "age_days": round(gw.age_days(), 1),
+        "temperature": {"band_c": ref.TEMP_BAND, "daily": daily,
+                        "note": "hours_outside = the sections' average; hours_outside_worst = the worst section"},
+        "response": {"count": len(rt), "median_min": rt[len(rt) // 2] if rt else None,
+                     "avg_min": round(sum(rt) / len(rt), 1) if rt else None},
+        "actions": {"by_category": {c: sum(1 for a in acts if a["category"] == c) for c in ("A", "B", "C", "REJECT")},
+                    "worker_items": len(worker), "worker_confirmed": sum(1 for a in worker if a.get("confirmed_at"))},
+        "mortality": {"daily": [{"day": d, "count": n} for d, n in sorted(per_m.items()) if d >= first.isoformat()],
+                      "flock": fl["mortality"]["flock"], "pct": fl["mortality"]["pct"], "birds": fl["birds"],
+                      "past": [{"flock": p["flock"], "mortality": p["mortality"],
+                                "pct": round(100 * p["mortality"] / fl["birds"], 2) if fl["birds"] and p["mortality"] else None}
+                               for p in fl["past"]],
+                      "past_avg": fl["mortality"]["past_avg"]},
+        "weight": {"samples": [{k: h[k] for k in ("day", "n", "mean_g", "target_g", "section")}
+                               | {"age_days": _age_of(start, h["day"], gw)} for h in w.get("history", [])],
+                   "curve": [{"age_days": a, "target_g": round(ref.body_weight_g(a))} for a in range(0, curve_to + 1)],
+                   "source": "Aviagen, Indian River Broiler Performance Objectives 2022"},
+        "energy": {"flock": {"fuel": fl["fuel"],
+                             # None = nobody entered electricity yet (0 would look like a measured zero)
+                             "electricity_kwh": fl["electricity_kwh"] if any(
+                                 e["kind"] == "electricity" for e in gw.db.flock_entries(fl["flock"])) else None},
+                   "past": [{"flock": p["flock"], "fuel": p["fuel"], "electricity_kwh": p["electricity_kwh"]}
+                            for p in fl["past"] if p["fuel"] or p["electricity_kwh"]]},
+        "night_visits": fl["night_visits"],
+        "not_measured": flock_log.not_measured(fl) + ([] if w.get("latest") else ["body weight (weigh a sample)"]),
+    }
+    return out
+
+
+def _age_of(start, day: str, gw) -> int | None:
+    import datetime as dt
+    if start:
+        return (dt.date.fromisoformat(day) - start).days
+    return None
+
+
 def response_minutes(db, section: str, since: float) -> list[float]:
     """Minutes from each detected deviation to the first action that ran for
     that section after it (proposal Table 11: time from alert to action)."""

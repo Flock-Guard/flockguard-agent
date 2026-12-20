@@ -63,6 +63,10 @@ Work like this:
    only when ammonia or CO2 is at or above its limit, and then in small steps (at most +20 % at a time).
 14. Keep it short. The reason of propose_action is one or two short sentences with the key numbers. A worker
    task is ONE short instruction (at most 2 lines): what to do and where, not a checklist of questions.
+15. The "[This house: ...]" line is the owner's own description of the farm: follow it. A device done BY
+   HAND there: propose_action for it as usual; the result says "assigned" (a task the worker was given).
+   Say the worker was asked, never that it was done, and don't repeat it while it is open. Never propose a
+   device the house doesn't have; use what it has (or a worker_task) instead.
 Never cite handbook page, table or figure numbers (no "ص 33", "p. 33", "Table 6.1") in anything you write: they mean nothing to the worker.
 Reply to the owner in short formal Arabic (فصحى; never Syrian or other dialect words such as لازم، مش، هلق، بس، عم): the first line says what you did or decided, then at most 6 short lines.  Everything people read is Arabic too: the reason and
 expected_effect of propose_action (shown in the owner's approval request), worker tasks, messages to
@@ -81,7 +85,8 @@ class OpenAICompatLLM:
     def __init__(self, base_url: str, api_key: str, model: str):
         from openai import OpenAI
 
-        self.client = OpenAI(base_url=base_url, api_key=api_key)
+        # A weak network must not freeze a run for the library's default 10 minutes: 60 s a call, one retry.
+        self.client = OpenAI(base_url=base_url, api_key=api_key, timeout=60.0, max_retries=1)
         self.model = model
 
     def chat(self, messages: list[dict], tools: list[dict]) -> dict:

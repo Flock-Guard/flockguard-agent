@@ -17,8 +17,8 @@ const MAX_POINTS = 720;   // one point every 2 min over 24 h is plenty for a pho
 const GAP_S = 180;        // no reading for longer than this (a silent node) leaves a gap in the line
 
 const COLORS = {
-  line: "#0b6e78",
-  lineFill: "rgba(11, 110, 120, .08)",
+  line: "#0f7c86",
+  lineFill: "rgba(15, 124, 134, .08)",
   target: "#52514e",
   band: "rgba(12, 163, 12, .10)",
   bandEdge: "rgba(12, 163, 12, .35)",
@@ -56,7 +56,7 @@ const METRICS = {
 };
 
 // one colour per section, readable on white and different for colour-blind eyes
-const SECTION_COLORS = ["#0b6e78", "#d9822b", "#7b4fb3", "#2a78d6", "#c2185b", "#5b8c00"];
+const SECTION_COLORS = ["#0f7c86", "#d9822b", "#7b4fb3", "#2a78d6", "#c2185b", "#5b8c00"];
 const secColor = (ids, id) => SECTION_COLORS[ids.indexOf(id) % SECTION_COLORS.length];
 
 let root = null;

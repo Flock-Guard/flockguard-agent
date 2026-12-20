@@ -1,7 +1,8 @@
 flowchart LR
-    subgraph Node["عقدة ESP32 لكل قسم"]
-        S["الحساسات: SCD41 و MQ-137<br/>ومستوى الخزان"]
-        R["المرحّلات والسيرفو<br/>وطبقة الأمان الثابتة"]
+    subgraph House["المدجنة: عقد STM32 على ناقل CAN (بيانات + 5 فولت)"]
+        S["عقد الاستشعار: MiCS-6814 (أمونيا)<br/>و DHT11 (حرارة ورطوبة)<br/>ومستوى الخزان وتدفق العلف"]
+        R["عقد التشغيل: الشبابيك<br/>والرذاذ والدفايات"]
+        EG["بوابة ESP32<br/>CAN ↔ MQTT<br/>وطبقة الأمان الثابتة"]
     end
     subgraph Pi["بوابة Raspberry Pi"]
         BUS["MqttBus / SimBus<br/>bus.py"]
@@ -12,15 +13,17 @@ flowchart LR
         REP["report.py"]
         DB[("SQLite<br/>flockguard.db<br/>(WAL)")]
         BK[("backups/<br/>7 نسخ يومية")]
-        API["FastAPI<br/>/readings /actions /approvals<br/>/events /report /water /db"]
+        API["FastAPI<br/>/readings /actions /approvals /events<br/>/report /water /house /health /impact"]
     end
     TG["Telegram<br/>المالك والعامل"]
     DASH["لوحة الويب"]
     LLM["DeepSeek"]
 
-    S -- "القراءات (MQTT)" --> BUS
-    BUS -- "الأوامر cmd (MQTT)" --> R
-    R -- "ack + الحالة" --> BUS
+    S -- "CAN" --> EG
+    EG -- "CAN" --> R
+    EG -- "القراءات (MQTT)" --> BUS
+    BUS -- "الأوامر cmd (MQTT)" --> EG
+    EG -- "ack + الحالة" --> BUS
     BUS -- "_store_reading" --> GW
     GW -- "readings، device_state" --> DB
     AG -- "استدعاء الأدوات" --> RUN

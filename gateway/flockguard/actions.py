@@ -7,6 +7,7 @@ Every action the agent proposes goes through propose():
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 import time
 from typing import Callable
@@ -20,6 +21,39 @@ from .safety import Context, Verdict, classify
 EMERGENCY_FAN_STEP = 20   # % fan increase used by the emergency rule
 
 DEVICE_COMMANDS = {"fan", "heater", "mist", "curtain", "alarm"}   # what the ESP32 knows (contract)
+WORKER_DEVICES = {"worker_task", "feed_schedule", "isolate_section"}   # messages that ask the worker to do something
+
+
+def manual_task_ar(device: str, value, section) -> str:
+    """The plain Arabic instruction for a device this house works by hand."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        v = None
+    where = f" في القسم {section}" if section else ""
+    if device == "heater":
+        if v is None:
+            return f"اضبط الدفاية{where}."
+        if v <= 0:
+            return f"أطفئ الدفاية{where}."
+        return f"اضبط الدفاية{where} على الدرجة {v:g} (1 = خفيفة، الأعلى = قوية)."
+    if device == "curtain":
+        if v is None:
+            return f"اضبط الستائر{where}."
+        if v <= 5:
+            return f"أغلق الستائر والشبابيك{where} (اترك فتحة صغيرة للهواء)."
+        return f"افتح الستائر والشبابيك{where} نحو {v:.0f}% (ربعها = 25%، نصفها = 50%)."
+    if device == "fan":
+        if v is not None and v <= 0:
+            return f"أطفئ المراوح{where}."
+        return f"شغّل المراوح{where}" + (f" بنحو {v:.0f}% (عدد المراوح الشغالة بقدر ذلك)." if v is not None else ".")
+    if device == "mist":
+        if v is not None and v <= 0:
+            return f"أوقف الرذاذ{where}."
+        return f"شغّل الرذاذ{where}" + (f" مدة {v / 60:.0f} دقيقة ثم أوقفه." if v else ".")
+    if device == "alarm":
+        return f"انتبه: إنذار{where}. تفقّد العنبر الآن."
+    return f"{device}{where}: {value}"
 
 ContextProvider = Callable[[str | None], Context]
 
@@ -37,6 +71,9 @@ class ActionRunner:
         # after an expiry in a state that is not critical: callback(approval, action) that asks the agent
         # to re-assess the section (set by the gateway); None = only the notice
         self.on_expired = None
+        # (device, section) -> "auto" | "manual" | "none", from the owner's house profile (set by the gateway).
+        # "manual": the command is a task for the worker instead of a bus command.
+        self.device_mode: Callable[[str, str | None], str] = lambda device, section: "auto"
 
     # -- entry point used by the agent tool ---------------------------------
     def propose(self, action: dict) -> dict:
@@ -212,6 +249,8 @@ class ActionRunner:
     # -- execution ------------------------------------------------------------
     def _execute(self, action_id: int, action: dict) -> dict:
         dev, sec = action["device"], action.get("section")
+        if dev in DEVICE_COMMANDS and self.device_mode(dev, sec) == "manual":
+            return self._assign_manual(action_id, action)
         if dev in DEVICE_COMMANDS:
             sent_at = time.time()
             ack = self.bus.send_command(sec, dev, action.get("value"))
@@ -248,6 +287,53 @@ class ActionRunner:
         self.db.set_action_status(action_id, "done")
         self.db.log("message_sent", sec, action_id=action_id, device=dev, to=to)
         return {"status": "done", "action_id": action_id}
+
+    def _assign_manual(self, action_id: int, action: dict) -> dict:
+        """This house works the device by hand: tell the worker what to do and wait for "done"."""
+        dev, sec = action["device"], action.get("section")
+        open_same = self.db._all(
+            "SELECT id, value FROM actions WHERE device=? AND COALESCE(section,'')=? AND status='assigned' "
+            "AND id<>? ORDER BY id DESC LIMIT 1", (dev, str(sec or ""), action_id))
+        if open_same:
+            # the earlier task is replaced by this one: the worker only sees the latest value
+            self.db.set_action_status(open_same[0]["id"], "replaced")
+        task = manual_task_ar(dev, action.get("value"), sec)
+        self.db._exec("UPDATE actions SET detail=json_set(detail,'$.task_ar',?) WHERE id=?", (task, action_id))
+        text = f"**🧑‍🌾 مهمة للعامل · القسم {sec}**\n{task}"
+        if action.get("reason"):
+            text += f"\n\n**السبب:** {action.get('reason')}"
+        text += "\n\nبعد التنفيذ اضغط «تمّ» في لوحة المزرعة."
+        self.notifier.send(text, to="worker")
+        self.db.set_action_status(action_id, "assigned")
+        self.db.log("manual_assigned", sec, action_id=action_id, device=dev, value=action.get("value"), task_ar=task)
+        return {"status": "assigned", "action_id": action_id, "task_ar": task,
+                "note": "this device is worked by hand in this house: the worker was told and the action counts "
+                        "as done only when the worker confirms it. Don't repeat it while it is open."}
+
+    def confirm(self, action_id: int, by: str = "worker", note: str | None = None) -> dict:
+        """The worker (or owner) says an open worker item is done."""
+        act = self.db.get_action(action_id)
+        if not act:
+            return {"ok": False, "code": 404, "message": "المهمة غير موجودة"}
+        dev = act["device"]
+        if act["status"] == "assigned":
+            if not self.db.confirm_action(action_id, "done"):
+                return {"ok": False, "code": 409, "message": "أُكّدت هذه المهمة من قبل"}
+            try:
+                val = float(json.loads(act["value"]))
+                self.db.set_device_state(act["section"], {dev: val}, source="worker")
+                if hasattr(self.bus, "note_state"):
+                    self.bus.note_state(act["section"], {dev: val})
+            except (TypeError, ValueError):
+                pass
+        elif dev in WORKER_DEVICES and act["status"] == "done":
+            if not self.db.confirm_action(action_id):
+                return {"ok": False, "code": 409, "message": "أُكّدت هذه المهمة من قبل"}
+        else:
+            return {"ok": False, "code": 409, "message": "هذه ليست مهمة مفتوحة للعامل"}
+        self.db.log("task_confirmed", act["section"], action_id=action_id, device=dev, by=by,
+                    note=(note or "").strip()[:200] or None)
+        return {"ok": True, "id": action_id, "status": "done"}
 
     @staticmethod
     def _approval_text(action: dict, v: Verdict, apid: int, timeout_min: int) -> str:

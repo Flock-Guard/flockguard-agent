@@ -15,7 +15,12 @@ farm's own gateway. The gateways are unchanged: each one still runs one farm.
 Without --farms there is one farm, "main", on --gateway.
 
 Who can write. POST /approvals and POST /goals move equipment and spend LLM
-credit, and the dashboard has no login. With --read-only every POST gets 403
+credit, POST /house changes how the agent runs the house, and POST /flock/entries
+and POST /actions/{id}/done are the flock log and the worker's «تم»; the dashboard
+has no login. POST /demo/reset («إعادة العرض», only when the gateway runs with
+FG_DEMO=1) closes open approvals and tasks and restarts the simulated house.
+GET /health (gateway, bus, sensors, weather, AI) is read by every page.
+With --read-only every POST gets 403
 and the gateway's /docs page is not forwarded, so approvals go through Telegram
 only. --read-only is the default with --farms (that setup is for a server
 others can open); pass --no-read-only to allow writes there.
@@ -40,8 +45,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-API_PREFIXES = ("/readings", "/guidance", "/water", "/goals", "/actions", "/approvals", "/events",
-                "/report", "/weather", "/db", "/llm/usage", "/flock")
+API_PREFIXES = ("/readings", "/guidance", "/water", "/goals", "/actions", "/approvals", "/events", "/house",
+                "/report", "/weather", "/db", "/llm/usage", "/flock", "/health", "/demo/reset", "/impact")
 DOCS_PREFIXES = ("/docs", "/openapi.json")   # the gateway's Swagger page: never when read-only
 
 

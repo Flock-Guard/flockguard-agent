@@ -241,6 +241,19 @@ class Worker:
             task, job, _ = self.busy
             self.busy = None
             self.finish(task, job, st)
+            if not task["jobs"] and isinstance(task.get("id"), int):
+                self.confirm(task["id"])
+
+    def confirm(self, action_id: int):
+        """Press «تمّ» on the dashboard: the gateway marks the task as confirmed by the worker."""
+        if not self.a.api:
+            return
+        try:
+            req = urllib.request.Request(f"{self.a.api}/actions/{action_id}/done", method="POST",
+                                         data=json.dumps({"by": "worker"}).encode(), headers=_headers())
+            urllib.request.urlopen(req, timeout=15).read()
+        except Exception as e:  # noqa: BLE001  an older gateway has no /done, or it was already confirmed
+            print(f"task #{action_id}: confirm not recorded ({e})", flush=True)
 
     CROWD_SHARE = 0.6        # one sector holds this share of the chicks (even = 1/3)...
     CROWD_MIN = 5.0          # ...for this many simulated minutes, while 2+ stoves are on

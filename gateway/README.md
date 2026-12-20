@@ -20,7 +20,7 @@ cp .env.example .env          # أضف FG_LLM_API_KEY ليعمل الوكيل
 
 الإعداد `FG_BUS=sim` يشغّل عنبراً محاكى من قسمين. اضبط `FG_BUS=mqtt` عندما تصبح عقد ESP32 جاهزة.
 
-الاختبارات (342 اختباراً). على جهاز فيه ROS يجب حذف `PYTHONPATH` الخاص بـ ROS أولاً:
+الاختبارات (378 اختباراً). على جهاز فيه ROS يجب حذف `PYTHONPATH` الخاص بـ ROS أولاً:
 
 ```bash
 env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -q

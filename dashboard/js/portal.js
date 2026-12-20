@@ -12,9 +12,13 @@ export async function call(method, path, body) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
-  let res;
-  try { res = await fetch(path, opts); } catch { throw new PortalError(0, "لا يوجد اتصال بالخادم"); }
-  const text = await res.text();
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 15_000);     // a weak network must not hang the page
+  opts.signal = ctl.signal;
+  let res, text;
+  try { res = await fetch(path, opts); text = await res.text(); }
+  catch { throw new PortalError(0, "لا يوجد اتصال بالخادم"); }
+  finally { clearTimeout(timer); }
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   if (res.status === 401 && path !== "/api/me" && path !== "/api/login" && !location.pathname.endsWith("login.html")) {
@@ -28,12 +32,19 @@ export async function call(method, path, body) {
 /** The signed-in person, null if not signed in, or undefined when there is no portal. */
 export async function me() {
   try {
-    return await call("GET", "/api/me");
+    const who = await call("GET", "/api/me");
+    keep(who);
+    return who;
   } catch (e) {
-    if (e.status === 401) return null;
+    if (e.status === 401) { keep(null); return null; }
     if (e.status === 403) return null;      // must change the temporary password
+    if (e.status === 0 && kept()) return kept();   // no connection: the person who signed in on this phone
     return undefined;                        // dev_server.py: no portal, no sign-in
   }
 }
+
+const ME_KEY = "fg-cache:/api/me";
+function kept() { try { return JSON.parse(localStorage.getItem(ME_KEY) || "null"); } catch { return null; } }
+function keep(who) { try { who ? localStorage.setItem(ME_KEY, JSON.stringify(who)) : localStorage.removeItem(ME_KEY); } catch { /* not kept */ } }
 
 export const logout = () => call("POST", "/api/logout", {});

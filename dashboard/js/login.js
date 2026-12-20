@@ -24,6 +24,7 @@ $("loginForm").addEventListener("submit", async e => {
   $("loginBtn").textContent = "جارٍ الدخول…";
   try {
     const me = await call("POST", "/api/login", { username: $("username").value, password: $("password").value });
+    forgetOthers(me);
     if (me.must_change) {
       $("loginForm").hidden = true; $("pwForm").hidden = false;
       $("pwOld").value = $("password").value; $("pwNew").focus();
@@ -70,4 +71,14 @@ for (const id of ["password", "pwNew"]) {
     const w = $(id === "password" ? "capsWarn" : "capsWarn2");
     if (w) w.hidden = !on;
   });
+}
+
+// The phone keeps the last data it saw (for a weak network) and entries waiting to be sent.
+// When another person signs in on it, none of that belongs to them: forget it.
+function forgetOthers(me) {
+  try {
+    const before = JSON.parse(localStorage.getItem("fg-cache:/api/me") || "null");
+    if (before && before.id === me.id) return;
+    for (const k of Object.keys(localStorage)) if (k.startsWith("fg-cache:") || k === "fg-outbox") localStorage.removeItem(k);
+  } catch { /* nothing kept */ }
 }

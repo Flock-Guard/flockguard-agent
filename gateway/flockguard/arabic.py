@@ -15,6 +15,7 @@ STATUS = {
     "done": "نُفّذ", "executing": "قيد التنفيذ", "waiting_approval": "ينتظر موافقتك",
     "rejected_by_rules": "رفضته القواعد", "rejected_by_owner": "رفضه المالك", "expired": "انتهت المهلة",
     "device_refused": "رفضه الجهاز", "device_no_ack": "لم يؤكّد الجهاز التنفيذ",
+    "assigned": "بانتظار العامل", "replaced": "استُبدل بأمر أحدث", "cancelled": "أُلغي عند إعادة العرض",
 }
 
 
@@ -72,7 +73,8 @@ def decision(code: str, **kw) -> str:
     }[code].format(**kw)
 
 
-APPROVAL_STATUS = {"pending": "معلّق", "approved": "تمت الموافقة", "rejected": "مرفوض", "expired": "انتهت مهلته"}
+APPROVAL_STATUS = {"pending": "معلّق", "approved": "تمت الموافقة", "rejected": "مرفوض", "expired": "انتهت مهلته",
+                   "cancelled": "أُلغي عند إعادة العرض"}
 
 
 _NOUNS = {   # one, two (the -ين form: our texts use it after a verb or preposition), 3-10, 11+

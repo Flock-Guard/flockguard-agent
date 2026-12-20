@@ -71,6 +71,14 @@ MIGRATIONS: list[tuple[int, str, list[str]]] = [
             source TEXT NOT NULL, note TEXT, deleted INTEGER NOT NULL DEFAULT 0)""",
         "CREATE INDEX IF NOT EXISTS ix_flock_log ON flock_log(flock, kind, day)",
     ]),
+    (5, "worker confirms tasks and manual actions; a weight sample keeps each bird's weight", [
+        "ALTER TABLE actions ADD COLUMN confirmed_at REAL",
+        "ALTER TABLE flock_log ADD COLUMN data TEXT",
+    ]),
+    (6, "an entry sent again from a phone's offline queue is stored once", [
+        "ALTER TABLE flock_log ADD COLUMN client_id TEXT",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_flock_log_client ON flock_log(client_id) WHERE client_id IS NOT NULL",
+    ]),
 ]
 LATEST_VERSION = MIGRATIONS[-1][0]
 DEVICE_NAMES = {"fan", "curtain", "heater", "mist", "alarm"}   # what the ESP32 reports in "state"
@@ -95,6 +103,8 @@ class DB:
             self.journal_mode = self.conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
             self.conn.execute("PRAGMA synchronous=NORMAL")
         self.migrated_from = self.migrate()
+        # a demo reset starts the rate limits afresh (actions before it don't count); 0 = never reset
+        self.epoch = float(self.get_setting("demo_epoch", 0) or 0)
 
     @property
     def in_memory(self) -> bool:
@@ -154,9 +164,16 @@ class DB:
 
     # -- flock log (impact measures entered by people) --------------------------
     def add_flock_entry(self, *, day: str, flock: str, kind: str, value: float, source: str,
-                        section: str | None = None, unit: str | None = None, note: str | None = None) -> int:
-        return self._exec("INSERT INTO flock_log(ts,day,flock,kind,section,value,unit,source,note) VALUES(?,?,?,?,?,?,?,?,?)",
-                          (time.time(), day, flock, kind, section, float(value), unit, source, note))
+                        section: str | None = None, unit: str | None = None, note: str | None = None,
+                        data: Any = None, client_id: str | None = None) -> int:
+        return self._exec("INSERT INTO flock_log(ts,day,flock,kind,section,value,unit,source,note,data,client_id) "
+                          "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                          (time.time(), day, flock, kind, section, float(value), unit, source, note,
+                           None if data is None else json.dumps(data), client_id))
+
+    def flock_entry_by_client(self, client_id: str) -> dict | None:
+        rows = self._all("SELECT * FROM flock_log WHERE client_id=?", (client_id,))
+        return rows[0] if rows else None
 
     def flock_entries(self, flock: str | None = None) -> list[dict[str, Any]]:
         if flock:
@@ -230,6 +247,29 @@ class DB:
     def set_action_status(self, action_id: int, status: str) -> None:
         self._exec("UPDATE actions SET status=? WHERE id=?", (status, action_id))
 
+    def demo_reset(self, now: float) -> dict:
+        """Close everything left open by the last demo session: pending approvals and their actions,
+        open worker items. Nothing is deleted; history stays for the report."""
+        with self._lock:
+            ap = self._change("UPDATE approvals SET status='cancelled', decided_by='demo_reset', decided_at=? "
+                              "WHERE status='pending'", (now,))
+            act = self._change("UPDATE actions SET status='cancelled' WHERE status IN ('waiting_approval','assigned')")
+            tasks = self._change("UPDATE actions SET status='cancelled' WHERE confirmed_at IS NULL AND status='done' "
+                                 "AND device IN ('worker_task','feed_schedule','isolate_section')")
+        self.set_setting("demo_epoch", now)
+        self.set_setting("target_temp_c", None)
+        self.epoch = now
+        return {"approvals": ap, "actions": act, "tasks": tasks}
+
+    def confirm_action(self, action_id: int, new_status: str | None = None) -> bool:
+        """The worker says it's done: set confirmed_at once (and the status, for a manual action).
+        False if it was already confirmed."""
+        if new_status:
+            return self._change("UPDATE actions SET confirmed_at=?, status=? WHERE id=? AND confirmed_at IS NULL",
+                                (time.time(), new_status, action_id)) == 1
+        return self._change("UPDATE actions SET confirmed_at=? WHERE id=? AND confirmed_at IS NULL",
+                            (time.time(), action_id)) == 1
+
     def set_action_ack(self, action_id: int, ack: dict, sent_at: float, acked_at: float | None = None) -> None:
         """Store the ESP32's answer: status, when it came and how long it took.
         A missing ack (no_ack) keeps acked_at and ack_ms empty."""
@@ -255,9 +295,10 @@ class DB:
 
     def recent_actions(self, section: str | None, since: float) -> list[dict]:
         """Actions that actually ran or were sent (for the rules engine's rate
-        limits): not the rejected, waiting or expired ones."""
+        limits): not the rejected, waiting or expired ones. Nothing from before a demo reset."""
+        since = max(since, self.epoch)
         return self._all("SELECT ts, device, value, status FROM actions WHERE section IS ? AND ts>=? "
-                         "AND status NOT IN ('rejected_by_rules','waiting_approval','rejected_by_owner','expired') "
+                         "AND status NOT IN ('rejected_by_rules','waiting_approval','rejected_by_owner','expired','replaced','cancelled') "
                          "ORDER BY ts", (section, since))
 
     def ack_times(self, since: float) -> list[dict]:

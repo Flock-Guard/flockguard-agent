@@ -14,15 +14,23 @@ export const OFFLINE = "لا يوجد اتصال بالبوابة";
 /** Farms behind this dashboard: [{id, name, kind: "real"|"sim", note, viewer_port, online}],
  *  or null when there is only the one gateway that serves the page. */
 export async function getFarms() {
+  let res, list;
   try {
-    const res = await fetch("/farms", { cache: "no-store" });
-    if (!res.ok) return null;
-    const list = await res.json();
-    return Array.isArray(list) && list.length ? list : null;
+    ({ res, data: list } = await send("GET", "/farms", undefined, TIMEOUT_MS.GET));
   } catch {
-    return null;
+    // no connection to the server in front: the last list this phone saw keeps the page on the same house
+    const kept = cacheGet("/farms");
+    if (kept) setOnline(false);
+    return kept ? kept.data : null;
   }
+  if (!res.ok) return null;
+  if (!(Array.isArray(list) && list.length)) return null;
+  cachePut("/farms", list);
+  return list;
 }
+
+/** The path prefix of the farm shown ("" with a single gateway). */
+export function base() { return BASE; }
 
 /** Send every following request to this farm's gateway. */
 export function setFarm(id) {
@@ -49,39 +57,187 @@ function noteServerDate(res, sentAt) {
   if (Math.abs(off - serverOffsetMs) > 1500) serverOffsetMs = Math.abs(off) < 1500 ? 0 : off;
 }
 
-async function request(method, path, body) {
-  const opts = { method, cache: "no-store", headers: {} };
+// ---------- weak network (the final is judged in a hall with a weak network) ----------
+// Every request has a time limit, so a page never hangs on a dead connection; a timeout counts
+// as "no connection". After each successful GET the answer is kept on the phone (localStorage,
+// "fg-cache:<path>"), and when the gateway can't be reached the page shows that copy and says
+// how old it is. The worker's entries (the flock log and «تم» on a task) wait in an outbox on
+// the phone and go out in order when the connection is back. Approvals, goals, house settings
+// and deletes never wait: they need the gateway now, so they fail with a clear message.
+const TIMEOUT_MS = { GET: 12_000, POST: 20_000 };
+const GOAL_TIMEOUT_MS = 180_000;          // the agent thinks for a while
+const CACHE_PREFIX = "fg-cache:";
+const CACHE_MAX_CHARS = 300_000;          // big answers (two days of history) are not kept
+const OUTBOX_KEY = "fg-outbox";
+const RETRY_MS = 30_000;
+export const OFFLINE_RETRY = "لا يوجد اتصال، حاول مرة أخرى";
+
+const net = { online: true, since: null, lastGood: null };
+
+function store() { try { return window.localStorage; } catch { return null; } }
+
+/** {online, since (ms, when the connection was lost), lastGood (ms, the newest data shown), outbox (count)} */
+export function netState() {
+  return { ...net, outbox: outbox().length };
+}
+
+function setOnline(online, dataTime) {
+  if (dataTime && (!net.lastGood || dataTime > net.lastGood)) net.lastGood = dataTime;
+  if (online === net.online) return;
+  net.online = online;
+  net.since = online ? null : Date.now();
+  window.dispatchEvent(new CustomEvent("fg-net", { detail: netState() }));
+}
+
+function cacheGet(key) {
+  try {
+    const v = JSON.parse(store()?.getItem(CACHE_PREFIX + key) || "null");
+    return v && typeof v.t === "number" ? v : null;
+  } catch { return null; }
+}
+
+function cachePut(key, data) {
+  const st = store();
+  if (!st) return;
+  try {
+    const text = JSON.stringify({ t: Date.now(), data });
+    if (text.length > CACHE_MAX_CHARS) { st.removeItem(CACHE_PREFIX + key); return; }
+    st.setItem(CACHE_PREFIX + key, text);
+  } catch { /* the phone's storage is full: the page just has no copy */ }
+}
+
+/** Forget every kept answer and the outbox (on sign-out: another person may use this phone). */
+export function clearCache() {
+  const st = store();
+  if (!st) return;
+  try {
+    for (const k of Object.keys(st)) if (k.startsWith(CACHE_PREFIX)) st.removeItem(k);
+    st.removeItem(OUTBOX_KEY);
+  } catch { /* nothing kept */ }
+}
+
+/** One fetch with a time limit. Resolves {res, data}; throws ApiError(0) when the gateway can't be reached. */
+async function send(method, url, body, timeoutMs) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  const opts = { method, cache: "no-store", headers: {}, signal: ctl.signal };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
-  let res;
+  const offline = () => new ApiError(0, method === "GET" ? OFFLINE : OFFLINE_RETRY);
   const sentAt = Date.now();
+  let res, text;
   try {
-    res = await fetch(BASE + path, opts);
-  } catch (err) {
-    throw new ApiError(0, OFFLINE);
+    res = await fetch(url, opts);
+    text = await res.text();
+  } catch {
+    throw offline();             // no network, or the time limit passed
+  } finally {
+    clearTimeout(timer);
   }
-  const text = await res.text();
+  if (res.status === 502 || res.status === 504) throw offline();   // the server in front could not reach the gateway
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  if (res.status === 502 || res.status === 504) {
-    throw new ApiError(0, OFFLINE);   // dev_server.py could not reach the gateway
-  }
   noteServerDate(res, sentAt);
+  return { res, data };
+}
+
+function failure(res, data) {
+  if (res.status === 401 || res.status === 403) {
+    // The gateway has FG_API_TOKEN set and this page may not write (or the proxy is read-only).
+    return new ApiError(res.status, (data && typeof data.detail === "string" && data.detail) || "الموافقة غير مسموحة من هنا، استعمل تيليجرام");
+  }
+  return new ApiError(res.status, (data && data.detail) || `HTTP ${res.status}`);
+}
+
+async function request(method, path, body, { queue } = {}) {
+  const url = BASE + path;
+  const timeout = path === "/goals" ? GOAL_TIMEOUT_MS : TIMEOUT_MS[method] || TIMEOUT_MS.POST;
+  let res, data;
+  try {
+    ({ res, data } = await send(method, url, body, timeout));
+  } catch (err) {
+    setOnline(false);
+    if (method === "GET") {
+      const kept = cacheGet(url);
+      if (kept) { net.lastGood = net.lastGood || kept.t; return kept.data; }   // the last copy that came, marked old by netState()
+    } else if (queue) {
+      addToOutbox({ method, path: url, body, t: Date.now(), label_ar: queue });
+      return { queued: true };
+    }
+    throw err;
+  }
+  setOnline(true, Date.now());
   if (res.status === 401 && document.body.dataset.portal === "1") {
     location.href = "login.html?expired=1&next=" + encodeURIComponent(location.search + location.hash);
   }
-  if (res.status === 401 || res.status === 403) {
-    // The gateway has FG_API_TOKEN set and this page may not write (or the proxy is read-only).
-    throw new ApiError(res.status, (data && typeof data.detail === "string" && data.detail) || "الموافقة غير مسموحة من هنا، استعمل تيليجرام");
-  }
-  if (!res.ok) {
-    const msg = (data && data.detail) || `HTTP ${res.status}`;
-    throw new ApiError(res.status, msg);
-  }
+  if (!res.ok) throw failure(res, data);
+  if (method === "GET") cachePut(url, data);
+  if (outbox().length) setTimeout(flushOutbox, 0);
   return data;
 }
+
+// ---------- the outbox: the worker's entries made without a connection ----------
+function outbox() {
+  try {
+    const list = JSON.parse(store()?.getItem(OUTBOX_KEY) || "[]");
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
+}
+
+function saveOutbox(list) {
+  try { store()?.setItem(OUTBOX_KEY, JSON.stringify(list)); } catch { /* full: kept in memory only until reload */ }
+}
+
+function outboxEvent(extra = {}) {
+  window.dispatchEvent(new CustomEvent("fg-outbox", { detail: { count: outbox().length, ...extra } }));
+}
+
+function addToOutbox(item) {
+  const list = outbox();
+  list.push(item);
+  saveOutbox(list);
+  outboxEvent();
+}
+
+/** What waits to be sent: [{method, path, body, t, label_ar}], oldest first. */
+export function pending() {
+  return outbox();
+}
+
+let flushing = false;
+
+/** Send what waits, oldest first. Stops at the first item that still can't get through. */
+export async function flushOutbox() {
+  if (flushing || !outbox().length) return;
+  flushing = true;
+  let sent = 0, dropped = 0;
+  try {
+    for (;;) {
+      const list = outbox();
+      if (!list.length) break;
+      const item = list[0];
+      let res;
+      try {
+        ({ res } = await send(item.method, item.path, item.body, TIMEOUT_MS.POST));
+      } catch {
+        setOnline(false);
+        break;                                   // still no connection: keep it, try later
+      }
+      setOnline(true, Date.now());
+      if (res.status === 401 || (res.status >= 500)) break;   // signed out, or the gateway failed: keep it
+      if (res.ok) sent++; else dropped++;        // 409 on «تم»: someone already confirmed it; 4xx: refused
+      saveOutbox(outbox().slice(1));
+    }
+  } finally {
+    flushing = false;
+  }
+  if (sent || dropped) outboxEvent({ sent, dropped });
+}
+
+window.addEventListener("online", () => flushOutbox());
+setInterval(flushOutbox, RETRY_MS);
 
 export class ApiError extends Error {
   constructor(status, message) {
@@ -227,11 +383,87 @@ export function getFlock() {
   return request("GET", "/flock");
 }
 
-/** {kind: mortality|night_visit|fuel|electricity, value, section?, day?, unit?, note?, flock?: "current"|"past-N"} */
+/** {kind: mortality|night_visit|fuel|electricity, value, section?, day?, unit?, note?, flock?: "current"|"past-N"}.
+ *  Without a connection it waits in the outbox and resolves {queued: true}. */
 export function addFlockEntry(entry) {
-  return request("POST", "/flock/entries", entry);
+  // An id made here, once: if the answer is lost on a weak network and the outbox sends the
+  // entry again, the gateway sees the same id and stores it only once.
+  const withId = entry.client_id ? entry : { ...entry, client_id: newId() };
+  return request("POST", "/flock/entries", withId, { queue: flockLabel(entry) });
+}
+
+function newId() {
+  if (globalThis.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+}
+
+function flockLabel(e) {
+  if (e.kind === "weight") return `عيّنة وزن (${(e.weights || []).length} طير)`;
+  if (e.kind === "mortality") return `نفوق ${e.value}` + (e.section ? ` في القسم ${e.section}` : "");
+  return "قيد في سجل الفوج";
 }
 
 export function deleteFlockEntry(id) {
   return request("POST", `/flock/entries/${id}/delete`, {});
+}
+
+// --- the house profile (how this house is built and run) --------------------------
+/** {configured, sections:[…], profile:{house_type, birds, breed, heating:{fuel, mode, levels, sections},
+ *   windows:{mode}, fans:{mode, count}, mist:{mode}, pads:{mode}, water:{mode, capacity_l, sections},
+ *   alarm:{mode}, notes}}. Resolves null when the gateway is older and has no /house. */
+export async function getHouse() {
+  try {
+    return await request("GET", "/house");
+  } catch (err) {
+    if (err.status === 404 || err.status === 405) return null;
+    throw err;
+  }
+}
+
+/** Save the profile (missing keys keep their value). 422 with an Arabic reason if a value is not allowed. */
+export function saveHouse(profile) {
+  return request("POST", "/house", { profile });
+}
+
+// --- worker tasks ---------------------------------------------------------------
+/** Confirm that an open worker item (todo: true) was done; by = "worker" | "owner". 409 if it is not open any more.
+ *  Without a connection it waits in the outbox and resolves {queued: true}. */
+export function actionDone(id, by = "worker", note, label = "مهمة منجزة") {
+  return request("POST", `/actions/${encodeURIComponent(id)}/done`, note ? { by, note } : { by }, { queue: label });
+}
+
+// --- system health and the demo -------------------------------------------------
+/** Each part working or not: {gateway, bus, readings, weather, llm, agent, rules, demo}.
+ *  Resolves null on an older gateway (404) that has no /health. Never served from the phone's copy:
+ *  an old "all fine" must not show while there is no connection. */
+export async function getHealth() {
+  try {
+    const { res, data } = await send("GET", BASE + "/health", undefined, TIMEOUT_MS.GET);
+    if (res.status === 404 || res.status === 405) return null;
+    if (!res.ok) throw failure(res, data);
+    setOnline(true, Date.now());
+    return data;
+  } catch (err) {
+    if (err.status === 0) setOnline(false);
+    throw err;
+  }
+}
+
+/** «إعادة العرض» (only when the gateway runs with FG_DEMO=1): closes open approvals and tasks and
+ *  restarts the simulated house. {approvals, actions, tasks, sim_reset}. Never waits in the outbox. */
+export function resetDemo() {
+  return request("POST", "/demo/reset", {});
+}
+
+// --- impact (the proposal's Table 11 measures, as the gateway measured them) ------------
+/** GET /impact?days=N (1..60): temperature hours outside the band per day, response time, actions,
+ *  mortality, weight samples against the Aviagen curve, energy, night visits, and what is not measured
+ *  yet. Resolves null on an older gateway (404). */
+export async function getImpact(days = 14) {
+  try {
+    return await request("GET", `/impact?days=${encodeURIComponent(days)}`);
+  } catch (err) {
+    if (err.status === 404 || err.status === 405) return null;
+    throw err;
+  }
 }

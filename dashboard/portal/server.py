@@ -16,8 +16,14 @@ Who may do what (checked here on every request, not only by the page):
                     (approvals are the owner's: the proposal's rule)
     owner           everything of their own customer: all its farms and houses, approve,
                     send goals to the agent, add workers and owners, give workers farms
-    worker          only the farms an owner gave them: readings, charts, tasks, the log;
-                    never approves, never sends goals
+    worker          only the farms an owner gave them: readings, charts, tasks, the log; enters deaths and
+                    weight samples and confirms tasks done; never approves, never sends goals, never
+                    changes the house settings
+
+Writes to a house's gateway (POST), by role:
+
+    /approvals/<id>, /goals, /house, /flock/entries/<id>/delete      owner, admin
+    /flock/entries (worker: kinds mortality and weight only), /actions/<id>/done   owner, admin, worker
 """
 from __future__ import annotations
 
@@ -37,7 +43,12 @@ from .db import ROLE_AR, PortalDB, PortalError, new_password, not_found
 
 COOKIE = "fg_session"
 GATEWAY_API = ("/readings", "/guidance", "/water", "/goals", "/actions", "/approvals", "/events", "/report",
-               "/weather", "/db", "/llm/usage", "/flock")
+               "/weather", "/db", "/llm/usage", "/flock", "/house", "/health", "/demo/reset", "/impact")
+# POSTs forwarded to a gateway, by who may send them (anything else is 404)
+OWNER_WRITES = re.compile(r"^/(approvals/[^/]+|goals|house|flock/entries/\d+/delete)$")
+STAFF_WRITES = re.compile(r"^/(flock/entries|actions/\d+/done)$")      # the worker too
+ADMIN_WRITES = re.compile(r"^/demo/reset$")     # «إعادة العرض»: the platform admin only (others get 404)
+WORKER_KINDS = {"mortality", "weight"}                                  # what a worker enters in the flock log
 HOUSE_PATH = re.compile(r"^/farms/h(\d+)(/[^?#]*)(\?.*)?$")
 FAILS_MAX, FAILS_WINDOW_S = 8, 15 * 60          # sign-in attempts per address and name
 
@@ -77,6 +88,7 @@ def public_user(u: dict, db: PortalDB) -> dict:
     return {"id": u["id"], "username": u["username"], "name": u["name"], "role": u["role"], "role_ar": ROLE_AR[u["role"]],
             "customer": cust, "must_change": bool(u["must_change"]),
             "can": {"approve": u["role"] in ("owner", "admin"), "goals": u["role"] in ("owner", "admin"),
+                    "house": u["role"] in ("owner", "admin"), "log": True, "done": True,
                     "team": u["role"] in ("owner", "admin"), "admin": u["role"] == "admin"}}
 
 
@@ -280,21 +292,39 @@ class PortalHandler(SimpleHTTPRequestHandler):
         if not _gateway_path(path):
             raise not_found()
         flock_entry = method == "POST" and path == "/flock/entries"
+        if path.startswith("/demo") and (method != "POST" or user["role"] != "admin"):
+            raise not_found()   # the demo reset is not there for owners and workers
         if method == "POST":
-            if flock_entry:
-                # the flock log: the owner and the worker enter numbers (a worker only deaths)
+            if ADMIN_WRITES.match(path):
+                pass
+            elif STAFF_WRITES.match(path):
+                # the flock log and «تم» on a task: the owner and the worker (and the admin, the judges' account)
                 if user["role"] not in ("owner", "worker", "admin"):
-                    raise PortalError(403, "مدير المنصة يطّلع فقط، والتسجيل من صلاحية المالك والعامل")
-            elif user["role"] not in ("owner", "admin"):
-                raise PortalError(403, "الموافقة وإرسال الأهداف من صلاحية المالك فقط" if user["role"] == "worker"
-                                  else "مدير المنصة يطّلع فقط، والموافقة من صلاحية المالك")
-            elif not (path.startswith("/approvals/") or path == "/goals" or re.fullmatch(r"/flock/entries/\d+/delete", path)):
+                    raise PortalError(403, "التسجيل من صلاحية المالك والعامل")
+            elif OWNER_WRITES.match(path):
+                if user["role"] not in ("owner", "admin"):
+                    raise PortalError(403, ("تغيير إعدادات العنبر من صلاحية المالك فقط" if path == "/house"
+                                            else "الموافقة وإرسال الأهداف من صلاحية المالك فقط") if user["role"] == "worker"
+                                      else "الكتابة من صلاحية المالك")
+            else:
                 raise not_found()
         elif method != "GET":
             raise not_found()
         if path.startswith("/llm") and user["role"] != "admin":
             raise not_found()   # AI usage and cost are for the platform admin only
+        if path == "/impact" and user["role"] not in ("owner", "admin"):
+            raise not_found()   # «الأثر» is the owner's page (and the judges' admin account)
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) if method == "POST" else None
+        if method == "POST" and path.startswith("/actions/"):
+            # «تم» on a task: the gateway learns who confirmed it by role (the admin counts as the owner)
+            try:
+                doc = json.loads(body or b"{}")
+            except ValueError:
+                raise PortalError(400, "طلب غير صالح") from None
+            if not isinstance(doc, dict):
+                raise PortalError(400, "طلب غير صالح")
+            doc["by"] = "owner" if user["role"] == "admin" else user["role"]
+            body = json.dumps(doc).encode()
         if flock_entry:
             try:
                 doc = json.loads(body or b"{}")
@@ -305,8 +335,8 @@ class PortalHandler(SimpleHTTPRequestHandler):
             # the gateway learns the role, never the person; it knows owner and worker, and the admin (the
             # judges' account) logs as the owner (16 Dec: «مصدر القيد غير معروف»)
             doc["source"] = "owner" if user["role"] == "admin" else user["role"]
-            if user["role"] == "worker" and doc.get("kind") != "mortality":
-                raise PortalError(403, "يسجّل العامل النفوق فقط")
+            if user["role"] == "worker" and doc.get("kind") not in WORKER_KINDS:
+                raise PortalError(403, "يسجّل العامل النفوق وأوزان العيّنات فقط")
             body = json.dumps(doc).encode()
         req = urllib.request.Request(h["gateway"].rstrip("/") + path + query, data=body, method=method)
         req.add_header("X-FG-Viewer", "1")         # a signed-in page is open (FG_AGENT_NEEDS_VIEWER)
@@ -326,6 +356,8 @@ class PortalHandler(SimpleHTTPRequestHandler):
             data = _without_ai(path, data)
         if method == "POST":
             what = ("approval.decided" if path.startswith("/approvals/") else "goal.sent" if path == "/goals"
+                    else "house.saved" if path == "/house" else "task.done" if path.startswith("/actions/")
+                    else "demo.reset" if path == "/demo/reset"
                     else "flock.entry" if flock_entry else "flock.deleted")
             self.db.log(user, h["customer_id"], what, {"house": h["id"], "path": path, "status": status})
         self._send(status, data, ctype or "application/json", date=date)

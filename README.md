@@ -8,48 +8,53 @@ FlockGuard وكيل ذكاء اصطناعي يراقب مدجنة دجاج تس�
 - **يقف ويطلب موافقة المالك** قبل أي قرار حساس.
 - **يعمل بلا نافذة محادثة:** حلقة المراقبة تفحص كل دقيقة، وتستدعي الوكيل وحدها عند أي انحراف.
 
-> **العرض هنا على مدجنة محاكاة.** هي تتكلم نفس رسائل MQTT التي تتكلمها عقد ESP32 الحقيقية، فالبوابة والوكيل والقواعد هي نفس الكود الذي يعمل على الـ Raspberry Pi. انظر «ما أُنجز وما لم يُنجز» في الأسفل.
-
 > **English summary.** FlockGuard is an AI agent that manages the climate of small open-sided broiler houses
 > (team PAT, RoboCraft 2.0.0, Track 4: SMBs). The owner gives it a goal, even in Jordanian/Syrian dialect; the agent
 > (DeepSeek, tool calling, up to 12 steps) plans its own steps over 9 tools: sensors over MQTT, history in SQLite,
-> Aviagen handbook targets for the flock's age, the real Open-Meteo forecast, the flock log people enter, and its own action log. Every action
-> it proposes goes through a fixed rules engine that runs it (A), runs it after pre-checks (B), stops for the owner's
-> approval on the dashboard or Telegram (C, 30-minute timeout), or refuses it. A monitor loop checks every section
-> every minute and calls the agent by itself, so it works without a chat window (in the demo, only while the dashboard
-> or the 3D page is open, to save tokens; the gateway's own stove steps and the rules run all the time). This repo runs the whole system on
-> a simulated 3D house that speaks the same MQTT contract as the ESP32 nodes. Quick start:
-> `python3 setup_demo.py` then `python3 run_demo.py` (Python 3.11+, a DeepSeek API key; tested on Ubuntu and Windows 11). The rest of this README is
-> in Arabic; the technical description is [`docs/phase2/FlockGuard-Phase2-PAT.pdf`](docs/phase2/FlockGuard-Phase2-PAT.pdf).
+> Aviagen handbook targets for the flock's age, the real Open-Meteo forecast, the flock log people enter (deaths and
+> weight samples), and its own action log. Every action it proposes goes through a fixed rules engine that runs it (A),
+> runs it after pre-checks (B), stops for the owner's approval on the dashboard or Telegram (C, 30-minute timeout), or
+> refuses it. A monitor loop checks every section every minute and calls the agent by itself, so it works without a chat
+> window. Each owner describes the house once (open or closed, heating fuel, which devices are automatic, worked by hand
+> or absent); a hand-worked device becomes a plain task for the worker, confirmed with one tap. The dashboard is built
+> for farmers who are not technical, keeps working on a weak network, and shows only measured impact. This repo runs the
+> whole system on a simulated 3D house that speaks the same MQTT contract as the planned ESP32 gateway (CAN bus to STM32
+> nodes). Quick start: `python3 setup_demo.py` then `python3 run_demo.py` (Python 3.11+, a DeepSeek API key). The rest
+> of this README is in Arabic; the technical description is
+> [`docs/phase2/FlockGuard-Phase2-PAT.pdf`](docs/phase2/FlockGuard-Phase2-PAT.pdf).
 
----
+> **العرض هنا على مدجنة محاكاة.** هي تتكلم نفس رسائل MQTT التي تتكلمها عقد ESP32 الحقيقية، فالبوابة والوكيل والقواعد هي نفس الكود الذي يعمل على الـ Raspberry Pi. انظر «ما أُنجز وما لم يُنجز» في الأسفل.
 
 ## لقطات
 
-| المدجنة ثلاثية الأبعاد والوكيل | لوحة التحكم |
+| المدجنة ثلاثية الأبعاد والوكيل | لوحة التحكم: حالة العنبر بكلمات بسيطة |
 |---|---|
-| <a href="docs/screenshots/house-3d.png"><img src="docs/screenshots/house-3d.png" alt="المدجنة ثلاثية الأبعاد وخطوات الوكيل"></a> | <a href="docs/screenshots/dashboard-overview.png"><img src="docs/screenshots/dashboard-overview.png" alt="نظرة عامة"></a> |
-| **سجل القرارات:** كل خطوة للوكيل، وفئة كل إجراء، وتأكيد الجهاز | **التقرير:** كل قسم، ومقاييس الأثر، وصحة النظام |
-| <a href="docs/screenshots/dashboard-log.png"><img src="docs/screenshots/dashboard-log.png" alt="سجل القرارات"></a> | <a href="docs/screenshots/dashboard-report.png"><img src="docs/screenshots/dashboard-report.png" alt="التقرير"></a> |
+| <a href="docs/screenshots/house-3d.png"><img src="docs/screenshots/house-3d.png" alt="المدجنة ثلاثية الأبعاد وخطوات الوكيل"></a> | <a href="docs/screenshots/dashboard-overview.png"><img src="docs/screenshots/dashboard-overview.png" alt="الرئيسية"></a> |
+| **سجل الفوج:** النفوق وأوزان العينات مقابل دليل Aviagen | **الأثر:** فقط ما قيس أو أُدخل |
+| <a href="docs/screenshots/dashboard-flock.png"><img src="docs/screenshots/dashboard-flock.png" alt="سجل الفوج"></a> | <a href="docs/screenshots/dashboard-impact.png"><img src="docs/screenshots/dashboard-impact.png" alt="الأثر"></a> |
+| **سجل القرارات:** كل خطوة، وفئة كل إجراء، وتأكيد الجهاز أو العامل | |
+| <a href="docs/screenshots/dashboard-log.png"><img src="docs/screenshots/dashboard-log.png" alt="سجل القرارات"></a> | |
 
 ## كيف يعمل
 
-<a href="docs/diagrams/db-01-architecture.png"><img src="docs/diagrams/db-01-architecture.png" width="100%" alt="معمارية النظام: عقد ESP32 والبوابة وقاعدة البيانات والوكيل"></a>
+<a href="docs/diagrams/db-01-architecture.png"><img src="docs/diagrams/db-01-architecture.png" width="100%" alt="معمارية النظام: عقد STM32 على ناقل CAN، وبوابة ESP32، والبوابة وقاعدة البيانات والوكيل"></a>
 
 ```
-عقدة ESP32 لكل قسم ──MQTT──► البوابة (Raspberry Pi) ──► SQLite
-  حساسات + مرحّلات + سيرفو        حلقة المراقبة (60 ث) ──► الوكيل (DeepSeek)
-  طبقة أمان ثابتة                 محرك القواعد A/B/C ◄── propose_action
-                                  الموافقات ──► لوحة التحكم / تيليجرام
+عقد STM32 على ناقل CAN ──► بوابة ESP32 ──MQTT──► البوابة (Raspberry Pi) ──► SQLite
+  حساسات + مشغّلات          طبقة أمان ثابتة      حلقة المراقبة (60 ث) ──► الوكيل (DeepSeek)
+                                                 محرك القواعد A/B/C ◄── propose_action
+                                                 الموافقات ──► لوحة التحكم / تيليجرام
 ```
 
 1. **هدف** من المالك، أو **انحراف** تكتشفه حلقة المراقبة.
-2. **الوكيل يخطّط بنفسه** ويستدعي الأدوات: الحساسات، السجل، دليل Aviagen، التوقعات الجوية، سجل إجراءاته.
-3. **يقترح إجراءً**، و**محرك القواعد** (كود ثابت، لا النموذج) يقرّر: A فوراً، B بعد فحوص، C ينتظر المالك، أو رفض.
-4. **التنفيذ** عبر MQTT، ولا يُحسب منفّذاً إلا بتأكيد الجهاز.
+2. **الوكيل يخطّط بنفسه** ويستدعي الأدوات: الحساسات، السجل، دليل Aviagen، التوقعات الجوية، سجل الفوج، سجل إجراءاته.
+3. **يقترح إجراءً**، و**محرك القواعد** (كود ثابت، لا النموذج) يقرّر: A فوراً، B بعد فحوص، C ينتظر المالك، أو رفض. وبيانات العنبر تحدد ما الموجود وما يعمل باليد.
+4. **التنفيذ** عبر MQTT، ولا يُحسب منفّذاً إلا بتأكيد الجهاز، أو بضغطة «تم» من العامل للجهاز الذي يعمل باليد.
 5. **المتابعة:** المراقبة تعيد الفحص، وكل شيء في «سجل القرارات».
 
-مسار قرار محرك القواعد بالتفصيل في [`rules-01-pipeline.png`](docs/diagrams/rules-01-pipeline.png)، وبقية المخططات (ERD قاعدة البيانات، حالات الإجراء والموافقة، انقطاع الكهرباء) في [`docs/diagrams`](docs/diagrams).
+مسار قرار محرك القواعد بالتفصيل في [`rules-01-pipeline.png`](docs/diagrams/rules-01-pipeline.png)، وبقية المخططات في [`docs/diagrams`](docs/diagrams).
+
+---
 
 ## التشغيل (حوالي 5 دقائق)
 
@@ -71,11 +76,12 @@ python3 run_demo.py       # يشغّل كل شيء ويفتح صفحتين في 
 | الصفحة | الرابط | ما فيها |
 |---|---|---|
 | المدجنة ثلاثية الأبعاد | http://127.0.0.1:8901 | بيت 30×12 م بـ 3 أقسام و1500 صوص، نوافذ كبيرة بدل المراوح ودفاية بـ 3 مستويات بكل قسم، والمعدات تتحرك. بطاقة «الوكيل» لإرسال هدف ورؤية خطواته، وتبويب «المحاكاة» للسيناريوهات ولتغيير عمر الفوج ورؤية شروط كل عمر |
-| لوحة التحكم | http://127.0.0.1:8800/?farm=sim | القراءات، **«الموافقات»**، «سجل القرارات»، «التقرير» |
+| لوحة التحكم | http://127.0.0.1:8800/?farm=sim | حالة العنبر بكلمات بسيطة، **«الموافقات»**، «المهام»، «سجل الفوج» (النفوق وأوزان العينات)، «التقرير»، «الأثر»، «سجل القرارات»، «إعدادات العنبر» |
 
 - **الإيقاف:** `Ctrl+C`.
 - **المفتاح:** يُحفظ فقط في `gateway/.env`، وgit يتجاهل هذا الملف. إذا تخطّيت إدخاله، كل شيء يعمل ما عدا الوكيل؛ أضفه لاحقاً في السطر `FG_LLM_API_KEY=`.
 - **نموذج آخر:** أي خدمة متوافقة مع OpenAI وتدعم استدعاء الأدوات تصلح. غيّر `FG_LLM_BASE_URL` و`FG_LLM_MODEL` في نفس الملف.
+- **بداية نظيفة:** زر «إعادة العرض لبدايته» أسفل القائمة الجانبية في لوحة التحكم يغلق الموافقات والمهام المفتوحة (تبقى في السجل) ويعيد المدجنة المحاكاة لأولها. يظهر في العرض فقط.
 
 ## الحالة الموصى بتجربتها أولاً (5 دقائق)
 
@@ -135,20 +141,28 @@ python3 run_demo.py       # يشغّل كل شيء ويفتح صفحتين في 
 | SQLite | حقيقي | القراءات والإجراءات والموافقات وسجل القرارات |
 | Telegram Bot API | حقيقي، اختياري | طلبات الموافقة بأزرار، وأهداف المالك من الجوال، ومهام العامل |
 
-**بلا إنترنت:** `python3 run_demo.py --sim-weather` يستعمل طقس المحاكاة بدل Open-Meteo. الوكيل نفسه يحتاج الوصول لـ DeepSeek.
+**بلا إنترنت أو بشبكة ضعيفة:**
+- `python3 run_demo.py --sim-weather` يستعمل طقس المحاكاة بدل Open-Meteo.
+- إذا انقطع الإنترنت أثناء العمل، الوكيل يبقى على آخر توقعات (حتى 6 ساعات) ويعيد المحاولة كل دقيقتين.
+- لوحة التحكم تعرض آخر بيانات مع وقتها، وتحفظ إدخالات العامل (النفوق، الأوزان، «تم») على الجهاز وترسلها عند عودة الاتصال.
+- الوكيل نفسه يحتاج الوصول لـ DeepSeek. إذا لم يصل (شبكة أو رصيد)، يقول شريط «حالة النظام» ذلك بوضوح، والقواعد والتثبيت الآلي للحرارة والإنذارات تبقى تعمل.
 
 ## ما أُنجز وما لم يُنجز
 
 **أُنجز وجُرّب:**
-- البوابة كاملة: الوكيل وأدواته التسع، محرك القواعد A/B/C، الموافقات، المراقبة كل دقيقة، التقرير اليومي، سجل الفوج، قاعدة البيانات. عليها **342 اختباراً آلياً**.
-- لوحة التحكم، وبوت تيليجرام.
+- البوابة كاملة: الوكيل وأدواته التسع، محرك القواعد A/B/C، الموافقات، المراقبة كل دقيقة، التقرير اليومي، سجل الفوج، قاعدة البيانات. عليها **378 اختباراً آلياً**.
+- لوحة التحكم، وبوت تيليجرام. اللوحة مصممة لمربٍّ لا يعرف التقنية: حالة كل قسم بكلمة ولون، والأرقام تحت التفاصيل، وتعمل على الجوال.
+- **بيانات كل مزرعة:** عند أول دخول يمر المالك بأسئلة خطوة خطوة: مفتوح أو مغلق، عدد الطيور، وقود التدفئة، وهل كل جهاز يعمل آلياً أو باليد أو غير موجود. الوكيل والقواعد يعملان حسبها: الجهاز غير الموجود يُرفض، والجهاز الذي يعمل باليد يصير مهمة للعامل ولا تُحسب منفّذة إلا عندما يضغط «تم».
+- **أوزان العينات:** العامل أو المالك يدخل وزن كل طير في العينة، والنظام يحسب المتوسط والتجانس ويقارنه بوزن Aviagen لعمر الفوج.
+- **صفحة «الأثر»:** الساعات خارج الحرارة المناسبة يومياً، وزمن الاستجابة، والنفوق مقابل الأفواج السابقة، والأوزان مقابل الدليل. فقط ما قيس أو أُدخل، بلا تقدير.
 - مدجنة المحاكاة بنوعيها: البيت ثلاثي الأبعاد، والمجسّم بقسمين كما يُبنى.
 - الوكيل الحقيقي جُرّب مراراً:
-  - كل هدف من الأهداف الثلاثة 4 مرات: 68/68 فحصاً (`sim/twin/agent_repeat.py`).
+  - كل هدف من الأهداف الثلاثة 4 مرات: 68 من 69 فحصاً على الكود الحالي (`sim/twin/agent_repeat.py`؛ الإخفاق الوحيد: لم يكرر الوكيل قائمة تجهيز أرسلها قبل دقائق، وهذا صحيح).
   - اختبارات القبول الخمسة عشر: 9 ناجحة، 6 جزئياً، ولا فشل (`docs/acceptance-sim-report.md`).
 
 **لم يُنجز بعد:**
-- **المجسّم الحقيقي:** عقد ESP32 والحساسات والمحركات قيد البناء والبرمجة. البوابة جاهزة لها، لكن لم تُجرّب بعد على العتاد.
+- **العتاد:** لوحة وحدة الاستشعار مصمّمة (`pcb/`: STM32 على ناقل CAN، MiCS-6814 للأمونيا، DHT11 للحرارة والرطوبة)، ولم تُصنع وتُجرّب بعد. برمجة العقد وبوابة ESP32 (من CAN إلى MQTT) لم تُكتب بعد. لا حساس CO₂ في هذه النسخة، والقواعد تعمل بدونه.
+- **المجسّم:** تصميمه في `hardware/mockup/`، وقيد البناء.
 - **الـ Raspberry Pi:** سكربت التثبيت جاهز (`gateway/deploy/install.sh`)، ولم يُشغّل بعد على الجهاز.
 - **ثلاثة اختبارات قبول** تحتاج العتاد (1، 9، 12).
 - **تجربة على مزرعة حقيقية:** لم تحصل بعد. لذلك لا ندّعي أي تحسّن في النفوق أو الاستهلاك قبل القياس.
@@ -159,19 +173,6 @@ python3 run_demo.py       # يشغّل كل شيء ويفتح صفحتين في 
 - **قيم الحرارة والرطوبة والغازات والماء:** منشورة رسمياً في دليل Aviagen Indian River Broiler Management Handbook 2025، وBroiler Performance Objectives 2022.
 - **الطقس:** بيانات مفتوحة من Open-Meteo.
 - **القراءات والسيناريوهات:** بيانات مصطنعة ولّدها الفريق (`sim/twin`، `gateway/scenarios`).
-
-## الوثائق
-
-| الوثيقة | ما فيها |
-|---|---|
-| [`docs/phase2/FlockGuard-Phase2-PAT.pdf`](docs/phase2/FlockGuard-Phase2-PAT.pdf) | الوصف التقني (صفحتان) وبيان مصدر البيانات: ملف التسليم |
-| [`docs/agent.md`](docs/agent.md) | كيف يعمل الوكيل: الأدوات الثماني، الإجراءات، الفئات، الحدود |
-| [`docs/rules.md`](docs/rules.md) | قواعد الأمان مع 49 مثالاً محلولاً (مولّد من الكود، واختبار يفشل إذا قدم) |
-| [`docs/database.md`](docs/database.md) و[`docs/diagrams`](docs/diagrams) | قاعدة البيانات: الجداول، ERD، الموافقة الذرّية، تحمّل انقطاع الكهرباء |
-| [`docs/contracts.md`](docs/contracts.md) | عقد MQTT بين عقد ESP32 والبوابة |
-| [`docs/acceptance-tests.md`](docs/acceptance-tests.md) و[`docs/acceptance-sim-report.md`](docs/acceptance-sim-report.md) | اختبارات القبول الخمسة عشر ونتائجها على المحاكاة مع الوكيل الحقيقي |
-| [`docs/llm-privacy.md`](docs/llm-privacy.md) | ما يُرسل للنموذج اللغوي وما لا يُرسل |
-| [`gateway/README.md`](gateway/README.md) · [`dashboard/README.md`](dashboard/README.md) · [`sim/twin/README.md`](sim/twin/README.md) | تفاصيل كل جزء |
 
 ## للمطوّرين
 
@@ -185,6 +186,19 @@ python3 run_demo.py       # يشغّل كل شيء ويفتح صفحتين في 
 | [`docs/`](docs) | العقود بين الأجزاء ([`contracts.md`](docs/contracts.md))، الوكيل ([`agent.md`](docs/agent.md))، القواعد ([`rules.md`](docs/rules.md))، قاعدة البيانات ([`database.md`](docs/database.md)) |
 
 - **الاختبارات:** `cd gateway && .venv/bin/python -m pytest -q`
+
+## الوثائق
+
+| الوثيقة | ما فيها |
+|---|---|
+| [`docs/phase2/FlockGuard-Phase2-PAT.pdf`](docs/phase2/FlockGuard-Phase2-PAT.pdf) | الوصف التقني (صفحتان) وبيان مصدر البيانات: ملف تسليم المرحلة الثانية |
+| [`docs/agent.md`](docs/agent.md) | كيف يعمل الوكيل: الأدوات التسع، الإجراءات، الفئات، بيانات العنبر، الحدود |
+| [`docs/rules.md`](docs/rules.md) | قواعد الأمان مع أمثلة محلولة (مولّد من الكود، واختبار يفشل إذا قدم) |
+| [`docs/database.md`](docs/database.md) و[`docs/diagrams`](docs/diagrams) | قاعدة البيانات: الجداول، ERD، الموافقة الذرّية، تحمّل انقطاع الكهرباء |
+| [`docs/contracts.md`](docs/contracts.md) | عقد MQTT بين العتاد والبوابة |
+| [`docs/acceptance-tests.md`](docs/acceptance-tests.md) و[`docs/acceptance-sim-report.md`](docs/acceptance-sim-report.md) | اختبارات القبول الخمسة عشر ونتائجها على المحاكاة مع الوكيل الحقيقي |
+| [`docs/llm-privacy.md`](docs/llm-privacy.md) | ما يُرسل للنموذج اللغوي وما لا يُرسل |
+| [`gateway/README.md`](gateway/README.md) · [`dashboard/README.md`](dashboard/README.md) · [`sim/twin/README.md`](sim/twin/README.md) | تفاصيل كل جزء |
 
 ---
 

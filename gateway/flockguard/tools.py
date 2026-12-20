@@ -67,6 +67,19 @@ def water_consumed(rows: list[dict], deadband: float = TANK_DEADBAND_L,
     return round(used, 2), refills
 
 
+def _weight_for_agent(w: dict) -> dict | None:
+    """The latest weight sample (and the trend) for the agent; None if nobody weighed birds yet."""
+    last = w.get("latest")
+    if not last:
+        return None
+    hist = w.get("history") or []
+    return {**{k: last.get(k) for k in ("day", "age_days", "n", "mean_g", "cv_pct", "uniformity_pct",
+                                         "target_g", "diff_pct", "section")},
+            "earlier": hist[-4:-1],
+            "note": "weights are a sample the people weighed; the target is Aviagen Performance Objectives 2022. "
+                    "Report it; don't change the target temperature from it."}
+
+
 class Toolbox:
     def __init__(self, db: DB, runner: ActionRunner, weather, notifier, age_provider, sections: list[str],
                  target_provider=lambda: None, birds: int = 350, tank_capacity_l: float = 20.0,
@@ -85,6 +98,11 @@ class Toolbox:
         self.tank_map = tank_map or {}      # {tank section: [sections it feeds]}
         self.house = house or []            # facts about this house for the agent
         self.telegram = telegram            # False: approvals and alerts only on the dashboard
+
+    def retune_tank(self) -> None:
+        """The owner changed the tank size: recompute the noise band and the refill size."""
+        self.deadband, self.refill = tank_thresholds(self.tank_capacity_l)
+        self.sudden = 0.25 * self.tank_capacity_l if self.tank_capacity_l else None
 
     def birds_for(self, section: str) -> int:
         """Birds that drink from the tank this section reads."""
@@ -140,9 +158,10 @@ class Toolbox:
               "Use it for 'what did you do' and 'why did you do X' questions.",
               {"hours": {"type": "number", "description": "1..48, default 12"}, "section": sec}),
             S("get_flock_log", "Flock log: what people entered on the dashboard or Telegram for this flock: dead birds "
-              "(today, the whole flock, % of the birds placed, by section, the last 7 days, the past flocks' average) "
-              "and the latest entries. Use it for any question about mortality (نفوق) or the flock's numbers; "
-              "the sensors cannot count dead birds.", {}),
+              "(today, the whole flock, % of the birds placed, by section, the last 7 days, the past flocks' average), "
+              "the latest entries, and the latest weight sample (average, uniformity, the Aviagen weight for the age). "
+              "Use it for any question about mortality (نفوق), weight (الوزن) or the flock's numbers; "
+              "the sensors cannot count dead birds or weigh them.", {}),
             S("send_alert", ("Telegram Bot API: send an alert message to the owner" if self.telegram else
                              "Alert to the owner (shown in the dashboard; Telegram is off here)")
               + " (write it in simple Arabic).",
@@ -303,6 +322,7 @@ class Toolbox:
                 "mortality": {k: m.get(k) for k in ("today", "flock", "pct", "by_section", "last7", "past_avg")},
                 "night_visits": s.get("night_visits"),
                 "entries": [e for e in s.get("entries", []) if e.get("kind") == "mortality"][:20],
+                "weight": _weight_for_agent((s.get("weights") or {})),
                 "note": "entries are the people's own counts; 'today' is today's date on the gateway"}
 
     def t_get_weather_forecast(self, hours: int = 12) -> dict:
