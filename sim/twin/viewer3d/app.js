@@ -1,5 +1,7 @@
 // FlockGuard 3D twin viewer: the Blender house (house.glb) with live simulated air,
-// moving chicks, the sector nodes, and the AI agent's decisions from the gateway.
+// moving chicks, the sector nodes, and a label over each device the gateway moves (the decisions are on the dashboard).
+// index.html shows the main simulation and only watches it. lab.html (lab.js) shows a private house that runs in the
+// browser: it uses this same view through feed(), and nothing it does reaches the main simulation.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -8,12 +10,13 @@ import { watchBidi } from "./bidi.js";
 import { makeStove, makeTank, makeExhaustFan, makeMistLine, makeNode, makeWorker, makeDoor,
          chickGeometry, birdGeometry, birdLength, feederGeometry, drinkerGeometry } from "./items.js";
 
-const $ = (id) => document.getElementById(id);
+const LAB = document.body.dataset.page === "lab";
+export const $ = (id) => document.getElementById(id);
 const fmt = (v, dp = 1) => (v === null || v === undefined ? "—" : Number(v).toFixed(dp));
 const STATE_AR = { cold: "تشعر بالبرد · متكتلة", normal: "طبيعية", hot: "حر · متباعدة", draft: "تيار هواء", unknown: "—" };
 const DEV_AR = { curtain: "النوافذ", heater: "الدفاية", alarm: "الإنذار", fan: "المراوح", mist: "الرذاذ",
                  worker_task: "مهمة للعامل", notify_vet: "إبلاغ البيطري", feed_schedule: "مواعيد العلف",
-                 isolate_section: "عزل القطاع", set_limits: "تغيير الحدود" };
+                 isolate_section: "عزل القسم", set_limits: "تغيير الحدود" };
 
 let S = null;             // latest house state
 let sel = 1;              // selected sector
@@ -117,60 +120,36 @@ new GLTFLoader().load("house.glb", (g) => {
   goCamera("overview", true);
 }, undefined, (err) => { $("loading").textContent = "تعذّر تحميل house.glb: " + err.message; });
 
-// ---------- flock age: counted from the chicks' arrival by the gateway; the slider only previews an age's rules ----------
-const daysAr = (n) => `${n} ${+n === 1 ? "يوم" : +n === 2 ? "يومين" : n <= 10 ? "أيام" : "يوماً"}`;
-let ageWanted = null, ageRulesFor = null;          // ageWanted: picked on the slider, not applied yet
-function syncAgeUi() {
-  const r = $("ageIn");
-  if (ageWanted !== null && S && S.age_days === ageWanted) ageWanted = null;   // applied
-  r.value = ageWanted !== null ? ageWanted : (S ? S.age_days : r.value);
-  $("ageOut").textContent = daysAr(r.value);
-  if (ageRulesFor !== +r.value) loadAgeRules(+r.value);
+// ---------- the rules of the flock's age (Aviagen, from the gateway) ----------
+export const daysAr = (n) => `${n} ${+n === 1 ? "يوم" : +n === 2 ? "يومين" : n <= 10 ? "أيام" : "يوماً"}`;
+// The slider only shows another age's rules: it sends nothing, and the flock keeps its real age.
+const rules = {};                       // age -> the gateway's guidance
+let rulesAge = null;                    // the age on the slider; null = follow the flock
+async function showAgeRules() {
+  const age = rulesAge ?? Math.min(+$("rulesAge").max, S.age_days), own = age === S.age_days;
+  $("flockAge").textContent = daysAr(S.age_days);
+  $("rulesAge").value = age; $("rulesAgeOut").textContent = daysAr(age);
+  $("rulesBack").disabled = own;
+  if (!rules[age]) {
+    try { const res = await fetch(`/gw/guidance?age=${age}`); if (res.ok) rules[age] = await res.json(); } catch { /* gateway starting */ }
+    if (age !== +$("rulesAge").value) return;                              // the slider moved on meanwhile
+  }
+  const g = rules[age];
+  $("ageRules").innerHTML = !g ? `<p class="sub">تظهر عندما تكون البوابة تعمل.</p>` : `<dl>
+      <dt>الحرارة المطلوبة</dt><dd class="need">${g.handbook_target_temp_c} °م</dd>
+      <dt>طبيعي</dt><dd><span class="num">${g.levels_c.cold_below}–${g.levels_c.warm_above}</span> °م</dd>
+      <dt>الأمونيا</dt><dd>أقل من ${g.nh3_max_ppm} ppm</dd>
+      <dt>وزن الطير</dt><dd>${g.body_weight_g} غ</dd>
+    </dl>`;
+  if (!g) shownFor = null;                                                 // ask again with the next state
 }
-async function loadAgeRules(age) {
-  ageRulesFor = age;
-  let g = null;
-  try { const res = await fetch(`/gw/guidance?age=${age}`); if (res.ok) g = await res.json(); } catch { /* gateway starting */ }
-  if (ageRulesFor !== age) return;
-  if (!g) { $("ageRules").innerHTML = `<p class="sub">تظهر قواعد العمر عندما تكون البوابة تعمل.</p>`; ageRulesFor = null; return; }
-  const L = g.levels_c, rh = g.rh_acceptable_pct_for_age, w = g.expected_water_ml_per_bird_day;
-  const rhTxt = rh[0] != null && rh[1] != null ? `${rh[0]}–${rh[1]}%` : rh[0] != null ? `فوق ${rh[0]}%` : rh[1] != null ? `تحت ${rh[1]}%` : `المثالي ${g.rh_ideal_pct[0]}–${g.rh_ideal_pct[1]}%`;
-  const now = S && S.age_days === age;
-  $("ageRules").innerHTML = `
-    <div class="age-head"><b>شروط عمر ${daysAr(age)}</b><span class="sub">${now ? "العمر الحالي" : "معاينة فقط"} · Aviagen 2025</span></div>
-    <dl>
-      <dt>وزن الطير</dt><dd class="num">${g.body_weight_g} غ</dd>
-      <dt>الحرارة المستهدفة</dt><dd class="num">${g.handbook_target_temp_c} °م</dd>
-      <dt>طبيعي</dt><dd class="num">${L.cold_below}–${L.warm_above} °م</dd>
-      <dt>بارد</dt><dd class="num">تحت ${L.cold_below} °م</dd>
-      <dt>حار · حرج</dt><dd class="num">من ${L.hot_from} · من ${L.critical_from} °م</dd>
-      <dt>الرطوبة المقبولة</dt><dd>${rhTxt}</dd>
-      <dt>الأمونيا · CO₂</dt><dd class="num">أقل من ${g.nh3_max_ppm} ppm · أقل من ${g.co2_max_ppm} ppm</dd>
-      <dt>ماء الشرب</dt><dd class="num">${w.low}–${w.high} مل/طير/يوم</dd>
-    </dl>
-    <ul class="age-rule-list">
-      <li>تعمل الدفاية تحت ${g.handbook_target_temp_c} °م وتنطفئ فوقها، ويُقدَّم أخف مستوى يحافظ على الحرارة.</li>
-      <li>يُمنع تخفيض الدفاية إذا كانت الحرارة تحت ${L.cold_below} °م.</li>
-      <li>يُسمح بالرذاذ فقط تحت ${g.mist_allowed_below_rh}% رطوبة، وليس تحت الحرارة المستهدفة.</li>
-      <li>النوافذ هي التهوية الوحيدة: تنفتح للحر والأمونيا والـ CO₂، وتُغلق للحفاظ على الدفء.</li>
-      <li>من 35 °م: تفتح العقدة النوافذ كلها، وتطفئ الدفاية، وتشغّل الإنذار من تلقاء نفسها.</li>
-      <li>يحتاج تغيير الحرارة المستهدفة إلى موافقة المالك (C).</li>
-    </ul>`;
+let shownFor = null;
+if ($("rulesAge")) {
+  $("rulesAge").oninput = () => { rulesAge = +$("rulesAge").value; if (S) showAgeRules(); };
+  $("rulesBack").onclick = () => { rulesAge = null; if (S) showAgeRules(); };
 }
-$("ageIn").addEventListener("input", () => { ageWanted = +$("ageIn").value; syncAgeUi(); });
-let agePreviewTimer = 0;                           // the preview goes back to the real age after 30 s untouched
-$("ageIn").addEventListener("change", () => {
-  clearTimeout(agePreviewTimer);
-  agePreviewTimer = setTimeout(() => { ageWanted = null; syncAgeUi(); }, 30000);
-});
 
-// ---------- sidebar tabs, full screen, hint ----------
-$("sideTabs").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-pane]");
-  if (!b) return;
-  for (const x of $("sideTabs").children) { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", x === b); }
-  for (const c of document.querySelectorAll(".col-side .card[data-pane]")) c.hidden = c.dataset.pane !== b.dataset.pane;
-});
+// ---------- full screen, hint ----------
 $("fullBtn").addEventListener("click", () => {
   if (document.fullscreenElement) document.exitFullscreen(); else stage.requestFullscreen().catch(() => {});
 });
@@ -205,7 +184,7 @@ const secOfX = (wx) => Math.max(1, Math.min(NS(), Math.floor((wx - X0) / SL()) +
 
 function setRoof(on) { for (const o of house.roof) o.visible = on; }
 
-// ---------- floor overlay (temperature, ammonia, humidity, air) ----------
+// ---------- floor overlay (temperature, ammonia, humidity) ----------
 const NX = HL, NY = 12;
 const texData = new Uint8Array(NX * NY * 4);
 const tex = new THREE.DataTexture(texData, NX, NY);
@@ -230,8 +209,6 @@ function scales() {
     temp: { unit: "°م", dom: [t - 6, t + 6], stops: ["#2a78d6", "#f1efe9", "#d9480f"], label: `الحرارة نسبةً للهدف ${fmt(t, 1)}°` },
     nh3: { unit: "ppm", dom: [0, 25], stops: ["#fffbea", "#f59f00", "#6b3200"], label: "الأمونيا (الحد 20)" },
     rh: { unit: "%", dom: [20, 100], stops: ["#f7fafd", "#5b9bd5", "#0b3d7a"], label: "الرطوبة" },
-    air: { unit: "م/ث", dom: [0, 1.2], stops: ["#f7fafd", "#6fa8dc", "#123f7a"], label: "سرعة الهواء عند الصيصان" },
-    litter: { unit: "(1 = مبتلّة)", dom: [0, 1], stops: ["#f4efe6", "#b08a52", "#3b2a14"], label: "بلل الفرشة" },
   };
 }
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -258,16 +235,16 @@ function drawLegend() {
   if (layer !== "none") {
     const L = scales()[layer];
     const grad = `linear-gradient(to left, ${L.stops.join(",")})`;
-    parts.push(`<span>${L.label} <span class="num">${fmt(L.dom[0], 0)}</span><span class="bar" style="background:${grad}"></span><span class="num">${fmt(L.dom[1], 0)} ${L.unit}</span></span>`);
+    parts.push(`<span>${L.label} <span class="num">${fmt(L.dom[0], 0)}</span><span class="bar" style="background:${grad}"></span>${/[a-z%]/i.test(L.unit) ? `<span class="num">${fmt(L.dom[1], 0)} ${L.unit}</span>` : `${fmt(L.dom[1], 0)} ${L.unit}`}</span>`);
   }
-  parts.push(`<span><span class="dot"></span>${(birdAgeShown ?? 7) < 14 ? "صوص" : "فروج"} (كل طير ≈ ${S ? S.birds_per_agent : 4} طيور)</span>`);
+  parts.push(`<span><span class="dot"></span>${(birdAgeShown ?? 7) < 14 ? "صوص" : "فروج"}</span>`);
   parts.push('<span><span style="display:inline-block;width:16px;height:3px;background:#2a78d6;vertical-align:middle;margin-inline-end:4px"></span>هواء داخل من النوافذ</span>');
-  parts.push('<span><span style="display:inline-block;width:10px;height:10px;background:#0e5a2a;border-radius:2px;vertical-align:middle;margin-inline-end:4px"></span>عقدة ESP32</span>');
+  parts.push('<span><span style="display:inline-block;width:10px;height:10px;background:#0e5a2a;border-radius:2px;vertical-align:middle;margin-inline-end:4px"></span>جهاز القياس</span>');
   $("legend").innerHTML = parts.join("");
 }
 
 // ---------- chicks ----------
-// the birds' shape and colour follow the flock age (yellow chicks → white broilers), set in «المحاكاة»
+// the birds' shape and colour follow the flock age (yellow chicks → white broilers), from the house's state
 const birdGeos = new Map();
 let birdAgeShown = null;
 function birdAge() {
@@ -292,7 +269,7 @@ function ensureChicks(n) {
   // each chick's own small life between simulation steps: wander offset, its target, timer, peck phase
   life = { ox: new Float32Array(n), oy: new Float32Array(n), tx: new Float32Array(n), ty: new Float32Array(n),
            t: new Float32Array(n).map(() => Math.random() * 3), peck: new Float32Array(n).map(() => Math.random() * 6) };
-  hoverable(chicks, (id) => [`${birdAgeShown < 14 ? "صوص" : "فروج"} · القطاع ${S ? S.chicks.sector[id] : "?"}`, `كل طير = ${S ? S.birds_per_agent : 1} طيور · عمر ${birdAgeShown} أيام`]);
+  hoverable(chicks, (id) => [`${birdAgeShown < 14 ? "صوص" : "فروج"} · القسم ${S ? S.chicks.sector[id] : "?"}`, `عمر ${daysAr(birdAgeShown)}`]);
   for (let i = 0; i < n; i++) { cur[2 * i] = S.chicks.x[i]; cur[2 * i + 1] = S.chicks.y[i]; }
 }
 function updateChicks(dt) {
@@ -354,7 +331,7 @@ function buildEquipment() {
   for (const w of house.windows) {
     hoverable(w.obj, () => {
       const xc = HL / (house.windows.length / 2) * (w.i + 0.5), s = Math.min(NS() - 1, Math.floor(xc / SL()));
-      return [`نافذة · القطاع ${s + 1} · ${w.wall === "N" ? "الجدار الشمالي" : "الجدار الجنوبي"}`,
+      return [`نافذة · القسم ${s + 1} · ${w.wall === "N" ? "الجدار الشمالي" : "الجدار الجنوبي"}`,
               S ? `مفتوحة ${Math.round(S.sectors[s].devices.actual.curtain)}%` : ""];
     });
   }
@@ -390,7 +367,7 @@ function buildEquipment() {
     scene.add(im);
     hoverable(im, (id) => {
       const s = secOfX(xs[id % xs.length]), t = S && S.sectors[s - 1].tank;
-      return [`مشرب حلمة مع كأس · القطاع ${s}`, t ? `من خزان ${s}${t.factor < 0.95 ? ` · الخط مسدود جزئياً (${Math.round(t.factor * 100)}%)` : ""}` : ""];
+      return [`مشرب حلمة مع كأس · القسم ${s}`, t ? `من خزان ${s}${t.factor < 0.95 ? ` · الخط مسدود جزئياً (${Math.round(t.factor * 100)}%)` : ""}` : ""];
     });
   }
 }
@@ -448,7 +425,7 @@ function ensureStoves() {
     house.heaters[i] = glowMesh;               // the light, the glow and the agent's label use it
     hoverable(st.group, () => {
       const d = S && S.sectors[i] ? S.sectors[i].devices : null;
-      return [`مدفأة فحم · القطاع ${i + 1}`, d ? (d.target.heater ? `تعمل · ${lvlAr(d.target.heater)} من ${LV()}` : "مطفأة") : ""];
+      return [`مدفأة فحم · القسم ${i + 1}`, d ? (d.target.heater ? `تعمل · ${lvlAr(d.target.heater)} من ${LV()}` : "مطفأة") : ""];
     });
   });
   for (let k = 1; k < NS(); k++) {                    // sector boundaries: a dashed white line
@@ -458,7 +435,7 @@ function ensureStoves() {
     }
   }
   for (let k = 0; k < NS(); k++) {
-    const t = floorText(`القطاع ${k + 1}`);
+    const t = floorText(`القسم ${k + 1}`);
     t.position.copy(W3(SL() * k + SL() / 2, 8.6, fy + 0.03)); scene.add(t);
   }
 }
@@ -469,7 +446,7 @@ function ensureFans() {
     fan.group.position.copy(W3(f.x, 0.22, 1.2));    // in the south wall, the shutters outside
     scene.add(fan.group);
     fanObjs.push({ g: fan.group, fan, sector: f.sector });
-    hoverable(fan.group, () => [`مروحة شفط · القطاع ${f.sector}`, S ? `${Math.round(S.sectors[f.sector - 1].devices.actual.fan || 0)}%` : ""]);
+    hoverable(fan.group, () => [`مروحة شفط · القسم ${f.sector}`, S ? `${Math.round(S.sectors[f.sector - 1].devices.actual.fan || 0)}%` : ""]);
   }
 }
 function ensureMist() {
@@ -481,7 +458,7 @@ function ensureMist() {
     mistObjs.push({ line, sector: m.sector });
     hoverable(line.group, () => {
       const on = (S.mist || []).find((x) => x.sector === m.sector);
-      return [`خط رذاذ · القطاع ${m.sector}`, on && on.on ? `يعمل · باقي ${on.left_s} ث` : "متوقف"];
+      return [`خط رذاذ · القسم ${m.sector}`, on && on.on ? `يعمل · باقي ${on.left_s} ث` : "متوقف"];
     });
   }
 }
@@ -495,7 +472,7 @@ function ensureTanks() {
     tankObjs.push(t);
     hoverable(t.group, () => {
       const k = S.sectors[s].tank;
-      return [`خزان ماء · القطاع ${s + 1}`, k ? `${Math.round(k.level_l)} من ${k.capacity_l} ل (${Math.round((100 * k.level_l) / k.capacity_l)}%)` +
+      return [`خزان ماء · القسم ${s + 1}`, k ? `${Math.round(k.level_l)} من ${k.capacity_l} ل (${Math.round((100 * k.level_l) / k.capacity_l)}%)` +
         (k.factor < 0.95 ? ` · تشرب الصيصان ${Math.round(k.factor * 100)}%` : "") : ""];
     });
   });
@@ -507,7 +484,7 @@ function ensureTanks() {
     hoverable(node.group, () => {
       const q = S.sectors[s], r = q.reading || {}, nd = q.node || {};
       const st = nd.online === false ? "بلا كهرباء" : nd.mode === "fallback" ? "وضع احتياطي" : "متصلة";
-      return [`عقدة ESP32 · القطاع ${s + 1} · ${st}`, `${fmt(r.temp)}° · ${fmt(r.rh, 0)}% · CO₂ ${fmt(r.co2, 0)} · NH₃ ${fmt(r.nh3, 0)}` +
+      return [`جهاز القياس · القسم ${s + 1} · ${st}`, `${fmt(r.temp)}° · ${fmt(r.rh, 0)}% · CO₂ ${fmt(r.co2, 0)} · NH₃ ${fmt(r.nh3, 0)}` +
         (q.devices.target.alarm ? " · الإنذار يعمل" : "")];
     });
   });
@@ -591,7 +568,7 @@ function buildTags() {
   tags.length = 0;
   S.sectors.forEach((sec, s) => {
     const a = document.createElement("div"); a.className = "tag"; labelBox.appendChild(a);
-    tags.push({ el: a, pos: () => W3(SL() * s + SL() / 2, 6, 3.9), text: () => `القطاع ${s + 1} · ${STATE_AR[sec_b(s).state] || "—"}`, cls: () => "tag st-" + sec_b(s).state });
+    tags.push({ el: a, pos: () => W3(SL() * s + SL() / 2, 6, 3.9), text: () => `القسم ${s + 1} · ${STATE_AR[sec_b(s).state] || "—"}`, cls: () => "tag st-" + sec_b(s).state });
     const n = document.createElement("div"); n.className = "tag node"; labelBox.appendChild(n);
     const sn = S.sectors[s].sensors[0];
     tags.push({ el: n, pos: () => W3(sn.x, sn.y, 0.85), text: () => nodeText(s), cls: () => "tag node" });
@@ -620,9 +597,9 @@ function named0(pos, text) {
 const sec_b = (s) => S.sectors[s].behaviour || { state: "unknown" };
 function nodeText(s) {
   const r = S.sectors[s].reading, nd = S.sectors[s].node;
-  if (nd && !nd.online) return `ESP32 #${s + 1} · بلا كهرباء`;
-  if (nd && nd.mode === "fallback") return `ESP32 #${s + 1} · احتياطي · ${r.temp === null ? "—" : fmt(r.temp) + "°"}`;
-  return `ESP32 #${s + 1} · ${r.temp === null ? "لا قراءة" : fmt(r.temp) + "°"} · NH₃ ${fmt(r.nh3, 0)}`;
+  if (nd && !nd.online) return `جهاز القياس ${s + 1} · بلا كهرباء`;
+  if (nd && nd.mode === "fallback") return `جهاز القياس ${s + 1} · وضع احتياطي · ${r.temp === null ? "—" : fmt(r.temp) + "°"}`;
+  return `جهاز القياس ${s + 1} · ${r.temp === null ? "لا قراءة" : fmt(r.temp) + "°"} · NH₃ ${fmt(r.nh3, 0)}`;
 }
 function updateTags() {
   const show = $("showLabels").checked && S;
@@ -648,13 +625,7 @@ function goCamera(name, instant = false) {
   const s = sel - 1, cx = SL() * s + SL() / 2;
   let pos, look;
   if (name === "overview") { pos = HC().add(new THREE.Vector3(6, 22, -28)); look = HC(); }
-  else if (name === "farm") { pos = new THREE.Vector3(-95, 38, 85); look = new THREE.Vector3(20, 0, 0); }
-  else if (name === "inside") { pos = W3(Math.max(1.2, cx - 4), 10.8, 2.2); look = W3(cx + 1.5, 4.5, 0.3); }
-  else if (name === "stove") { const hx = S ? S.sectors[s].heater_xy : [cx - 2.25, 6]; pos = W3(hx[0] + 2.6, hx[1] - 2.2, 1.6); look = W3(hx[0], hx[1], 0.7); }
-  else if (name === "door") { pos = W3(HL - 6.5, 9.5, 1.8); look = W3(HL, 6.5, 1.1); }
-  else if (name === "tank") { const tx = SL() * s + 2.0; pos = W3(tx + 3.2, 16.6, 2.6); look = W3(tx, 13.0, 1.5); }
-  else if (name === "node") { const n = S ? S.sectors[s].sensors[0] : { x: cx + 3.3, y: 3.84 }; pos = W3(n.x - 1.6, n.y + 2.4, 1.5); look = W3(n.x, n.y, 0.75); }
-  else { pos = W3(cx, 6.5, 1.6); look = W3(cx - 2, 12, 2.5); }
+  else { pos = W3(Math.max(1.2, cx - 4), 10.8, 2.2); look = W3(cx + 1.5, 4.5, 0.3); }
   if (instant) { camera.position.copy(pos); controls.target.copy(look); controls.update(); return; }
   camAnim = { t: 0, p0: camera.position.clone(), l0: controls.target.clone(), p1: pos, l1: look };
   for (const b of $("cams").children) b.classList.toggle("on", b.dataset.cam === name);
@@ -686,13 +657,10 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // ---------- data stream ----------
-function connect() {
-  const es = new EventSource("/api/stream");
-  es.onmessage = (m) => {
-    const e = JSON.parse(m.data);
-    if (e.kind !== "state") return;
+/** A new state of the house: from the main simulation (connect), or from the visitor's own (lab.js). */
+export function feed(state) {
     const first = !S;
-    S = e.data;
+    S = state;
     lastStateAt = Date.now();
     ensureChicks(S.chicks.x.length);
     for (let i = 0; i < chicks.count; i++) { tgt[2 * i] = S.chicks.x[i]; tgt[2 * i + 1] = S.chicks.y[i]; }
@@ -702,9 +670,12 @@ function connect() {
     paintOverlay();
     updateDevices();
     renderPanels();
-  };
 }
-setInterval(() => {
+function connect() {
+  new EventSource("/api/stream").onmessage = (m) => { const e = JSON.parse(m.data); if (e.kind === "state") feed(e.data); };
+}
+export const section = () => sel;
+if (!LAB) setInterval(() => {
   const ok = Date.now() - lastStateAt < 3000;
   $("simLive").className = "live " + (ok ? "ok" : "bad");
   $("simTxt").textContent = ok ? (S && S.paused ? "المحاكاة متوقفة" : "المحاكاة تعمل") : "لا اتصال بالمحاكاة";
@@ -717,9 +688,10 @@ function clock(sec) {
 }
 function buildSectors() {
   $("sectors").innerHTML = S.sectors.map((sec, s) => `
-    <button type="button" class="sector" data-s="${s + 1}" aria-label="القطاع ${s + 1}">
-      <div class="head"><h3>القطاع ${s + 1}</h3><span class="pill" id="sp${s}">—</span></div>
-      <canvas id="mini${s}" width="400" height="240"></canvas>
+    <button type="button" class="sector" data-s="${s + 1}" aria-label="القسم ${s + 1}">
+      <div class="head"><h3>القسم ${s + 1}</h3><span class="pill" id="sp${s}">—</span></div>
+      <div class="now"><div><b class="num big" id="st${s}">—</b><small id="sd${s}"></small></div>
+        <canvas id="mini${s}" width="400" height="240"></canvas></div>
       <div class="vals" id="sv${s}"></div>
     </button>`).join("");
   $("sectors").addEventListener("click", (e) => {
@@ -765,21 +737,12 @@ function drawMini(s) {
 }
 function renderPanels() {
   $("clock").textContent = clock(S.t);
-  $("speedTxt").textContent = S.paused ? "متوقفة" : `×${S.speed}`;
+  $("speedTxt").textContent = S.paused ? "متوقفة" : S.speed === 1 ? "" : `×${S.speed}`;
   const o = S.outside;
-  $("outside").textContent = `${fmt(o.temp_c, 0)}° · ${fmt(o.rh, 0)}% · ${fmt(o.wind_ms * 3.6, 0)} كم/س ${o.wind_from === "south" ? "جنوبية" : "شمالية"}`;
-  $("age").textContent = S.age_days;
-  syncAgeUi();
-  if (S.birds != null) {
-    const per = S.birds_per_agent || 1, cnt = new Array(NS()).fill(0);
-    for (const v of S.chicks.sector) cnt[v - 1] += per;
-    $("birdsTxt").textContent = `${S.birds} صوص في العنبر (كل نقطة = ${per}) · ` +
-      cnt.map((c, i) => `ق${i + 1}: ${Math.round(c)}`).join(" · ") + " · تتحرك بين القطاعات بحرية";
-    if (document.activeElement !== $("birdsIn") && !birdsDirty) $("birdsIn").value = S.birds;
-  }
+  $("outside").innerHTML = `<span class="num">${fmt(o.temp_c, 0)}°</span> · <span class="num">${fmt(o.rh, 0)}%</span> · ريح ${fmt(o.wind_ms * 3.6, 0)} كم/س من ${o.wind_from === "south" ? "الجنوب" : "الشمال"}`;
+  $("age").textContent = daysAr(S.age_days);
+  if ($("ageRules") && shownFor !== S.age_days) { shownFor = S.age_days; showAgeRules(); }
   document.querySelectorAll(".selNum").forEach((x) => (x.textContent = sel));
-  for (const b of $("speeds").querySelectorAll("[data-speed]")) b.classList.toggle("on", +b.dataset.speed === S.speed);
-  $("pause").textContent = S.paused ? "استئناف" : "إيقاف";
   const t = S.target_temp;
   S.sectors.forEach((sec, s) => {
     const b = sec.behaviour || { state: "unknown" }, r = sec.reading, a = sec.devices;
@@ -787,235 +750,101 @@ function renderPanels() {
     card.classList.toggle("sel", s + 1 === sel);
     const p = $("sp" + s); p.className = "pill st-" + b.state; p.textContent = STATE_AR[b.state] || "—";
     const dt = r.temp === null ? null : r.temp - t;
-    const faults = Object.entries(a.faults).map(([d, m]) => `${DEV_AR[d]} ${m === "stuck" ? "عالقة" : "لا ترد"}`).join("، ");
+    const faults = Object.entries(a.faults).map(([d, m]) => `${DEV_AR[d]} ${m === "stuck" ? "عالقة" : m === "dead" ? "معطّلة" : "لا ترد"}`).join("، ");
+    $("st" + s).textContent = fmt(r.temp) + "°";
+    $("sd" + s).innerHTML = dt === null ? "" : Math.abs(dt) < 0.05 ? "على الحرارة المطلوبة"
+      : `${dt > 0 ? "أعلى" : "أقل"} من المطلوب <span class="num">${fmt(Math.abs(dt))}°</span>`;
     $("sv" + s).innerHTML = `
-      <div><span>الحرارة</span> <b class="num">${fmt(r.temp)}°</b> <small class="num">${dt === null ? "" : (dt >= 0 ? "+" : "") + fmt(dt)}</small></div>
       <div><span>الأمونيا</span> <b class="num">${fmt(r.nh3)}</b></div>
       <div><span>الرطوبة</span> <b class="num">${fmt(r.rh, 0)}%</b></div>
-      <div><span>CO₂</span> <b class="num">${fmt(r.co2, 0)}</b></div>
       <div><span>النوافذ</span> <b class="num">${Math.round(a.actual.curtain)}%</b></div>
       <div><span>الدفاية</span> <b>${lvlAr(a.target.heater)}</b> <small class="num">${a.target.heater ? "من " + LV() : ""}</small></div>
-      ${S.fans && S.fans.length ? `<div><span>المراوح</span> <b class="num">${Math.round(a.actual.fan || 0)}%</b></div>` : ""}
-      ${S.mist && S.mist.length ? `<div><span>الرذاذ</span> <b>${a.target.mist ? `<span class="num">${a.target.mist}</span> ث` : "متوقف"}</b></div>` : ""}
-      ${sec.tank ? `<div><span>الخزان</span> <b class="num">${fmt(sec.tank.level_l, 0)} ل</b> <small class="num">${Math.round(100 * sec.tank.level_l / sec.tank.capacity_l)}%</small></div>` : ""}
+      ${a.target.mist ? `<div><span>الرذاذ</span> <b><span class="num">${a.target.mist}</span> ث</b></div>` : ""}
       ${a.target.alarm ? '<div><span>الإنذار</span> <b>يعمل</b></div>' : ""}
-      ${sec.node && !sec.node.online ? '<div class="dev-bad" style="grid-column:1/-1">العقدة بلا كهرباء</div>' : sec.node && sec.node.mode === "fallback" ? '<div class="dev-bad" style="grid-column:1/-1">وضع احتياطي: لا بوابة</div>' : ""}
+      ${sec.node && !sec.node.online ? '<div class="dev-bad" style="grid-column:1/-1">الجهاز بلا كهرباء</div>' : sec.node && sec.node.mode === "fallback" ? '<div class="dev-bad" style="grid-column:1/-1">وضع احتياطي: لا بوابة</div>' : ""}
       ${sec.tank && sec.tank.factor < 0.95 ? `<div class="dev-bad" style="grid-column:1/-1">تشرب الصيصان ${Math.round(sec.tank.factor * 100)}% من المعدل الطبيعي</div>` : ""}
       ${r.ok ? "" : '<div class="dev-bad" style="grid-column:1/-1">عطل حساس</div>'}
       ${faults ? `<div class="dev-bad" style="grid-column:1/-1">${faults}</div>` : ""}`;
     drawMini(s);
   });
-  renderBehaviour();
   renderLog();
-  const nd = S.sectors[sel - 1].node;
-  $("powerBtn").textContent = nd && !nd.online ? "إعادة كهرباء العقدة" : "انقطاع كهرباء العقدة";
-  const win = S.sectors[sel - 1].devices.target.curtain;
-  if (document.activeElement !== $("win")) { $("win").value = win; $("winOut").textContent = win + "%"; }
 }
-function renderBehaviour() {
-  const b = S.sectors[sel - 1].behaviour || { state: "unknown", probs: {} };
-  const pill = $("behPill"); pill.className = "pill st-" + b.state; pill.textContent = STATE_AR[b.state] || "—";
-  const text = {
-    cold: "الصيصان متكتلة وقريبة من بعضها، وغالباً حول الدفاية: تشعر بالبرد.",
-    normal: "الصيصان موزعة على القطاع وتتحرك بين المعالف والمشارب.",
-    hot: "الصيصان متباعدة عن الدفاية ومتجمعة عند الجدران، ونشاطها منخفض.",
-    draft: "الصيصان تميل لجهة واحدة هرباً من هواء بارد يدخل من النوافذ.",
-    unknown: "",
-  };
-  $("behText").textContent = text[b.state] || "";
-  const colors = { cold: "#2a78d6", normal: "#0ca30c", hot: "#eb6834", draft: "#7a8ea3" };
-  $("probs").innerHTML = ["cold", "normal", "hot", "draft"].map((k) => {
-    const p = (b.probs || {})[k] || 0;
-    return `<div class="prob"><span>${STATE_AR[k].split(" · ")[0]}</span><div class="b"><i style="width:${Math.round(p * 100)}%;background:${colors[k]}"></i></div><span class="num">${p.toFixed(2)}</span></div>`;
-  }).join("");
-  const row = (label, note, val) => `<div><dt>${label}${note ? `<small>${note}</small>` : ""}</dt><dd class="num">${val}</dd></div>`;
-  $("metrics").innerHTML = b.near_heater === undefined || b.near_heater === null ? "" : [
-    row("ضمن 2 م من الدفاية", "فوق 50% مع تكتل = برد", Math.round(b.near_heater * 100) + "%"),
-    row("المسافة لأقرب صوص", "الطبيعي حوالي 0.4 م", fmt(b.nn_m, 2) + " م"),
-    row("ميل نحو جهة", "+ شمال / − جنوب، فوق 0.35 = تيار", (b.lean >= 0 ? "+" : "") + fmt(b.lean, 2)),
-    row("عند الجدران", "فوق 25% بعيداً عن الدفاية = حر", Math.round(b.walls * 100) + "%"),
-    row("النشاط", "نسبة الصيصان المتحركة", Math.round(b.activity * 100) + "%"),
-    row("الحرارة التي تشعر بها", "حرارة الهواء ناقص أثر التيار", fmt(b.felt_c) + "°"),
-  ].join("");
-}
-function source(e) {
-  if (["cmd", "refused", "no_ack"].includes(e.kind)) return String(e.id || "").startsWith("manual-") ? "manual" : "agent";
-  if (e.kind === "vision") return "vision";
-  if (e.kind === "worker") return "worker";
-  return "sim";
-}
+// ---------- the log: what changed in the house, one line each (reasons, refusals, approvals: the dashboard) ----------
+const LOG_N = 6;
+const JOB_AR = { fix_leak: "إصلاح التسريب", replace_litter: "تبديل الفرشة الرطبة", check: "تفقّد", isolate: "عزل القسم",
+  spread: "توزيع الصيصان", fix_drip: "إصلاح التنقيط", fix_device: "إصلاح جهاز", fix_sensor: "فحص الحساسات", refill: "تعبئة الخزان" };
 const SCEN_AR = { normal: "طبيعي", cold_night: "ليلة باردة", humid: "رطوبة عالية", wet_spot: "بقعة ماء", draft: "تيار هواء", heat: "حر" };
-function describe(e) {
-  if (e.device) {
-    const v = e.device === "curtain" ? `${e.value}%` : (Number(e.value) ? "تشغيل" : "إطفاء");
-    const base = `القطاع ${e.section} · ${DEV_AR[e.device] || e.device} ← ${e.device === "fan" || e.device === "mist" ? e.value : v}`;
-    if (e.kind === "refused") return base + " — رُفض: " + (e.text.split(": ").slice(1).join(": "));
-    if (e.kind === "no_ack") return base + " — الجهاز لم يرد";
-    return base;
-  }
+const WORKER_AR = [                     // worker.py notes: the finished jobs only ("got task", "on task" stay out)
+  [/found a dripping/, "أصلح مشرباً يقطر"],
+  [/water line flushed|unblocked|blocked/, "أصلح خط الماء"],
+  [/drinkers and .*checked|drinker line checked/, "فحص المشارب: لا تسريب"],
+  [/removed the wet litter/, "بدّل الفرشة الرطبة"],
+  [/the litter here is dry/, "فحص الفرشة: جافة"],
+  [/refilled the/, "عبّأ خزان الماء"],
+  [/walked through the house and spread/, "وزّع الصيصان في العنبر"],
+  [/sensors checked/, "فحص الحساسات: سليمة"],
+  [/worker: sensor /, "أصلح حساساً"],
+  [/equipment checked/, "فحص الأجهزة: كلها تعمل"],
+  [/had no power/, "أعاد كهرباء الجهاز"],
+  [/separated se/, "عزل القسم بغطاء"],
+  [/; fixed it$/, "أصلح جهازاً عالقاً"],
+  [/worker checked:/, "تفقّد القسم"],
+];
+/** One event of the house → { section, text, who } or null when it isn't worth a line. */
+function logLine(e) {
+  const t = String(e.text || ""), section = Number(e.section) || Number((t.match(/^S(\d)/) || [])[1]) || null;
+  const line = (text, who) => ({ section, text, who });
+  if (e.say) return line(e.say, e.who);                                   // the visitor's own house (lab/node.js)
   let m;
-  if (e.kind === "scenario" && (m = e.text.match(/^(\w+):/))) return `سيناريو: ${SCEN_AR[m[1]] || m[1]}`;
-  if (e.kind === "reset") return "بدأت المحاكاة";
-  if (e.kind === "control" && (m = e.text.match(/^flock: (\d+) birds/))) return `أصبح عدد الصيصان في العنبر ${m[1]}`;
-  if (e.kind === "vision") {
-    const what = { "wet litter": "فرشة مبتلّة", "chicks cold": "الصيصان تشعر بالبرد", "chicks hot": "الصيصان تشعر بالحر", "chicks draft": "الصيصان تبتعد عن تيار هواء" };
-    const k = (e.text.split(": ")[1] || "").trim();
-    return `القطاع ${e.section} · الكاميرا بلّغت الوكيل: ${what[k] || k}`;
+  if (e.kind === "local" && /: ≥ [\d.]+ °C$/.test(t)) return null;      // part of the "hot" line
+  if (e.kind === "cmd" || (e.kind === "local" && e.device))
+    return line(`${DEV_AR[e.device] || e.device} ← ${valAr(e.device, e.value)}`, String(e.id || "").startsWith("manual-") ? "manual" : "auto");
+  if (e.kind === "worker") { const r = WORKER_AR.find(([re]) => re.test(t)); return r ? line(r[1], "worker") : null; }
+  if (e.kind === "hot") return / ≥ .*°C: /.test(t) && !/released/.test(t) ? line("حر شديد: فُتحت النوافذ وعمل الإنذار", "auto") : null;
+  if (e.kind === "fallback") return /^no gateway/.test(t) ? line("البوابة لا ترد: الجهاز يعمل وحده", "auto") : line("عادت البوابة", "auto");
+  if (e.kind === "scenario") return (m = t.match(/^(\w+): outside/)) ? line(`سيناريو: ${SCEN_AR[m[1]] || m[1]}`, "manual") : null;
+  if (e.kind === "refill") return /\(worker\)/.test(t) ? null : line("تعبئة خزان الماء", "manual");
+  if (e.kind === "offline") return line("انقطعت كهرباء الجهاز", "manual");
+  if (e.kind === "online") return line("عادت كهرباء الجهاز", "");
+  if (e.kind === "fault") {
+    if (/^every fault cleared/.test(t)) return line("إصلاح كل الأعطال", "manual");
+    if (/ drifts /.test(t)) return line("انحراف حساس الحرارة", "manual");
+    if (!(m = t.match(/^S\d (\S+): (\w+)/)) || m[2] === "cleared") return null;      // a repair: the worker's own note says it
+    return line(DEV_AR[m[1]] ? `عطل: ${DEV_AR[m[1]]} عالقة` : "عطل حساس", "manual");
   }
-  if (e.kind === "worker") {
-    const JOB = { fix_leak: "إصلاح المشرب", replace_litter: "تبديل الفرشة", check: "فحص" };
-    const jobs = (t) => t.split(/,\s*/).map((j) => JOB[j] || j).join(" + ");
-    const t = e.text.replace(/^S\d+:? (worker:? )?/, "");
-    const rules = [
-      [/^got task #(\d+): already on it/, (m) => `وصلته المهمة #${m[1]}: يعمل عليها مسبقاً`],
-      [/^got task #(\d+): ([\w, ]+?)( \(rest already on it\))?$/, (m) => `وصلته المهمة #${m[1]}: ${jobs(m[2])}` + (m[3] ? " (ويعمل على الباقي مسبقاً)" : "")],
-      [/^on task #(\d+): (\w+) \(~([\d.]+) min\)$/, (m) => `بدأ المهمة #${m[1]}: ${jobs(m[2])} (نحو ${m[3]} دقيقة)`],
-      [/^found a dripping drinker nipple at x=([\d.]+) m and fixed it/, (m) => `وجد حلمة مشرب تقطر عند x=${m[1]} م وأصلحها`],
-      [/^drinker line checked, no leak found/, () => "فحص خط الشرب، ولا يوجد تسريب"],
-      [/^removed the wet litter and spread dry litter( \(the drinker above it is still leaking\))?/, (m) => "أزال الفرشة المبتلّة وفرش فرشة جافة" + (m[1] ? " (لكن المشرب ما زال يسرّب)" : "")],
-      [/^the litter here is dry/, () => "الفرشة هنا جافة، ولا حاجة إلى تبديلها"],
-      [/^drinker already fixed/, () => "أُصلح المشرب مسبقاً"],
-      [/^litter already replaced/, () => "بُدّلت الفرشة مسبقاً"],
-      [/^checked: heater (\w+), curtain ([\d.]+) % open, thermometer ([\d.]+) °C, chicks (\w+)/, (m) => `فحص: الدفاية ${m[1] === "on" ? "تعمل" : "مطفأة"}، الستارة ${m[2]}%، الميزان ${m[3]}°، الصيصان ${m[4]}`],
-      [/^([\d.]+) m² of wet litter replaced/, (m) => `بُدّل ${m[1]} م² من الفرشة المبتلّة`],
-    ];
-    for (const [re, f] of rules) { const m = t.match(re); if (m) return `القطاع ${e.section} · العامل ${f(m)}`; }
-    return e.text;
+  if (e.kind === "control") {
+    if ((m = t.match(/birds drink ×([\d.]+)/))) return +m[1] < 1 ? line("انخفض شرب الماء", "manual") : null;
+    if ((m = t.match(/inside air set to ([\d.]+) (°C|% RH|ppm NH3|ppm CO2)/)))
+      return line({ "°C": `حر مفاجئ ${m[1]}°`, "% RH": `رطوبة ${m[1]}%`, "ppm NH3": `أمونيا ${m[1]} ppm`, "ppm CO2": `CO₂ ${m[1]} ppm` }[m[2]], "manual");
+    if ((m = t.match(/^flock: (\d+) birds/))) return line(`عدد الصيصان ← ${m[1]}`, "manual");
   }
-  return e.text;
+  return null;
 }
+const WHO_AR = { agent: "الوكيل", auto: "تلقائي", manual: "يدوي", worker: "العامل" };
+let logRows = [], logSeen = new Set(), logT = -1, logHtml = null;
+const lastSet = {};                     // the last value of each device: the same order again is not news
 function renderLog() {
-  const names = { agent: "البوابة / agent", manual: "يدوي", sim: "المحاكاة", vision: "الكاميرا", worker: "العامل" };
-  $("log").innerHTML = S.events.slice().reverse().map((e) => {
-    const src = source(e), bad = ["refused", "no_ack", "error"].includes(e.kind);
-    return `<li><span class="num" style="color:#66655f">${clock(e.t)}</span><span class="src ${bad ? "bad" : src}">${names[src]}</span><span>${describe(e)}</span></li>`;
-  }).join("");
-}
-
-// ---------- the agent's decisions (gateway API through the server) ----------
-// Goals the gateway gives the agent itself are written in English for the model
-// ("Monitoring alert for section 1: level=cold; …"); people see a short Arabic title instead,
-// like the dashboard's decision log.  Owner goals are shown as written.
-const LEVEL_AR = { warm: "دافئ قليلاً", cool: "بارد قليلاً", air: "هواء غير مناسب", hot: "حار", cold: "بارد",
-                   critical: "حالة حرجة", fault: "عطل حساس" };
-function goalAr(g) {
-  let m = g.match(/^Monitoring alert for section (\d+): level=(\w+)/);
-  if (m) return `تنبيه مراقبة آلي · القطاع ${m[1]}: ${LEVEL_AR[m[2]] || m[2]}`;
-  m = g.match(/^Monitoring alert for the whole house.*?level=(\w+)/);
-  if (m) return `تنبيه مراقبة آلي · البيت كله: ${LEVEL_AR[m[1]] || m[1]}`;
-  if (/^Monitoring alert/.test(g)) return "تنبيه مراقبة آلي";
-  m = g.match(/^Water alert for section (\d+)/);
-  if (m) return `تنبيه الماء · القطاع ${m[1]}: البحث عن السبب`;
-  return g;
-}
-
-const STATUS_AR = { done: "نُفّذ", executed: "نُفّذ", waiting_approval: "بانتظارك", rejected_by_rules: "رفضته القواعد",
-  rejected_by_owner: "رُفض", expired: "انتهت المهلة", refused: "رفضه الجهاز", no_ack: "الجهاز لم يرد", approved: "وافقت",
-  device_refused: "رفضه الجهاز", device_no_ack: "الجهاز لم يرد" };
-async function pollGateway() {
-  try {
-    const [ra, rp] = await Promise.all([fetch("/gw/actions"), fetch("/gw/approvals?status=pending")]);
-    if (!ra.ok) throw new Error("gw");
-    const actions = await ra.json(), pending = rp.ok ? await rp.json() : [];
-    $("agentLive").className = "live ok"; $("agentTxt").textContent = "البوابة متصلة";
-    $("gwNote").textContent = "";
-    renderDecisions(actions, pending);
-  } catch (e) {
-    $("agentLive").className = "live bad"; $("agentTxt").textContent = "البوابة متوقفة";
-    $("gwNote").textContent = "شغّل gateway_link.py --house";
+  const ev = S.events || [], newest = ev.length ? ev[ev.length - 1].t : -1;
+  if (newest < logT) { logRows = []; logSeen = new Set(); for (const k in lastSet) delete lastSet[k]; }   // the house started again
+  logT = newest;
+  for (const e of ev) {                 // the house sends its last 30 events: keep the lines already shown
+    const key = `${e.t}|${e.kind}|${e.text}|${e.n ?? ""}`;
+    if (logSeen.has(key)) continue;
+    logSeen.add(key);
+    const l = logLine(e);
+    if (!l) continue;
+    if (e.device) { const k = `${l.section}/${e.device}`; if (lastSet[k] === l.text) continue; lastSet[k] = l.text; }
+    const p = logRows[logRows.length - 1];
+    if (p && p.text === l.text && p.section === l.section && p.who === l.who) logRows.pop();     // pressed again: one line
+    logRows.push({ ...l, t: e.t });
   }
+  logRows = logRows.slice(-LOG_N);
+  const html = logRows.slice().reverse().map((l) =>
+    `<li><span class="num t">${clock(l.t)}</span><span class="sec">${l.section ? "القسم " + l.section : "العنبر"}</span><b>${l.text}</b>` +
+    (l.who ? `<span class="who ${l.who}">${WHO_AR[l.who]}</span>` : "") + `</li>`).join("") || `<li class="none">لا جديد بعد</li>`;
+  if (html !== logHtml) $("log").innerHTML = logHtml = html;
 }
-function renderDecisions(actions, pending) {
-  const pend = new Map(pending.map((p) => [p.action_id, p]));
-  const list = actions.slice(-14).reverse();
-  if (!list.length) { $("decisions").innerHTML = '<li><p class="why">لا قرارات بعد. شغّل سيناريو وانتظر قراءة غير طبيعية.</p></li>'; return; }
-  $("decisions").innerHTML = list.map((a) => {
-    const cat = a.category === "REJECT" ? "R" : a.category;
-    const st = STATUS_AR[a.status] || a.status;
-    const tm = a.ts ? new Date(a.ts * 1000).toLocaleTimeString("en-GB") : "";
-    let val = a.value;
-    try { val = JSON.parse(val); } catch { /* plain text */ }        // the gateway stores values as JSON text
-    if (val !== null && typeof val === "object") val = Object.entries(val).map(([k, v]) => `${k} ${v}`).join("، ");
-    if (typeof val === "string") val = val.replace(/</g, "&lt;");
-    if (a.device === "curtain") val = a.value + "%";
-    else if (a.device === "heater") val = lvlAr(a.value);
-    else if (a.device === "alarm") val = Number(a.value) ? "تشغيل" : "إطفاء";
-    else if (typeof val === "string" && val.length > 60) val = val.slice(0, 60) + "…";
-    const p = pend.get(a.id);
-    const left = p ? Math.max(0, Math.round(p.expires_at - Date.now() / 1000)) : 0;
-    const btns = p ? `<div class="row"><button type="button" class="primary" data-ap="${p.id}" data-ok="1">موافقة</button>
-      <button type="button" data-ap="${p.id}" data-ok="0">رفض</button>
-      <span class="t">تنتهي بعد <span class="num">${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}</span></span></div>` : "";
-    return `<li><div class="row"><span class="t num">${tm}</span><span class="pill cat-${cat}">${cat === "R" ? "" : cat + " · "}${st}</span>
-      <b>القطاع ${a.section ?? "—"} · ${DEV_AR[a.device] || a.device}${val !== undefined && val !== null ? " ← " + val : ""}</b></div>
-      <p class="why" dir="auto">${(a.reason || "").replace(/</g, "&lt;")}</p>${btns}</li>`;
-  }).join("");
-}
-$("decisions").addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-ap]");
-  if (!b) return;
-  b.disabled = true;
-  await fetch(`/gw/approvals/${b.dataset.ap}`, { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ approve: b.dataset.ok === "1", by: "viewer3d" }) });
-  pollGateway();
-});
-setInterval(pollGateway, 4000);
-pollGateway();
-
-// ---------- controls ----------
-const post = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-  .then((r) => r.json()).catch(() => ({ status: "error", reason: "لا اتصال بخادم العرض" }));
-async function command(device, value) {
-  $("ctlMsg").textContent = `جارٍ الإرسال للقطاع ${sel}…`;
-  const ack = await post("/api/cmd", { section: sel, device, value });
-  $("ctlMsg").textContent = ack.status === "done" ? `القطاع ${sel}: ${DEV_AR[device]} — تم` :
-    ack.status === "refused" ? `رُفض: ${ack.reason}` : "الجهاز لم يرد";
-}
-$("win").addEventListener("input", () => ($("winOut").textContent = $("win").value + "%"));
-$("sendWin").onclick = () => command("curtain", +$("win").value);
-$("heatLevels").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-lvl]");
-  if (b) command("heater", +b.dataset.lvl);
-});
-$("mistOn").onclick = () => command("mist", 120);
-$("scenarios").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-s]");
-  if (!b) return;
-  post("/api/control", { scenario: b.dataset.s });
-  for (const x of $("scenarios").querySelectorAll("[data-s]")) x.classList.toggle("on", x === b);
-});
-$("faultBtns").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-ctl]");
-  if (!b || !S) return;
-  const sec = S.sectors[sel - 1], k = b.dataset.ctl;
-  // the SCD41 (temperature, RH, CO2), the proposal's main sensor: dead = CO2 missing, so the reading is ok=false
-  const tSensor = (sec.sensors.find((x) => x.type === "scd41") || sec.sensors[0] || {}).id;
-  const C = { water: { water_factor: 0.5, section: sel }, refill: { refill: true, section: sel },
-    sensor: { fault: { section: sel, target: tSensor, mode: "dead" } },
-    drift: { drift: { section: sel, sensor: tSensor, measure: "temp", per_h: 3 } },
-    fan: { fault: { section: sel, target: "fan", mode: "stuck" } },
-    curtain: { fault: { section: sel, target: "curtain", mode: "stuck" } },
-    stove: { fault: { section: sel, target: "heater", mode: "stuck" } },
-    power: { offline: !!(sec.node && sec.node.online), section: sel },
-    hot: { inside_temp_c: 36, section: sel }, nh3: { inside_nh3_ppm: 30, section: sel }, clear: { clear_faults: true } }[k];
-  if (C) post("/api/control", C);
-});
-$("reset").onclick = () => { if (confirm("إعادة المحاكاة من البداية؟")) post("/api/control", { reset: true }); };
-$("speeds").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-speed]");
-  if (b) post("/api/control", { speed: +b.dataset.speed });
-});
-let birdsDirty = false;
-$("birdsIn").addEventListener("input", () => (birdsDirty = true));
-function setBirds(n) {
-  n = Math.max(0, Math.min(6000, Math.round(n)));
-  $("birdsIn").value = n; birdsDirty = false;
-  post("/api/control", { birds: n });
-}
-$("birdsSet").onclick = () => setBirds(+$("birdsIn").value);
-$("birdsIn").addEventListener("keydown", (e) => { if (e.key === "Enter") setBirds(+$("birdsIn").value); });
-document.querySelectorAll("[data-birds]").forEach((b) => (b.onclick = () => setBirds((S ? S.birds : 0) + +b.dataset.birds)));
-$("pause").onclick = () => post("/api/control", { pause: !(S && S.paused) });
+// ---------- what is shown ----------
 $("layers").addEventListener("click", (e) => {
   const b = e.target.closest("[data-layer]");
   if (!b) return;
@@ -1026,46 +855,21 @@ $("layers").addEventListener("click", (e) => {
 });
 $("showRoof").addEventListener("change", (e) => setRoof(e.target.checked));
 $("showAir").addEventListener("change", updateDevices);
-connect();
+if (!LAB) connect();
 drawLegend();
 
-// A watch-only viewer (--open, no password) refuses goals and controls (server.py: 403). Say so on the
-// page instead of failing silently (16 Dec: the goal buttons looked broken), and point to the dashboard.
-function watchOnly3(info) {
-  if (info.open_goals) return;            // this viewer still sends goals (server.py --open-goals)
-  const form = $("goalForm");
-  form.querySelectorAll("input, button").forEach((x) => (x.disabled = true));
-  document.querySelectorAll("[data-goal]").forEach((x) => (x.disabled = true));
-  $("goalIn").placeholder = "هذا العرض للمشاهدة فقط";
-  const note = document.createElement("p");
-  note.className = "watch-note";
-  note.textContent = "هذا العرض للمشاهدة فقط: إرسال الأهداف والموافقات والتحكم من لوحة التحكم بعد تسجيل الدخول.";
-  if (info.dashboard_port) {
-    const farm = info.dashboard_farm ? `?farm=${encodeURIComponent(info.dashboard_farm)}` : "";
-    const a = document.createElement("a");
-    a.href = `${location.protocol}//${location.hostname}:${info.dashboard_port}/${farm}`;
-    a.target = "_blank"; a.rel = "noopener"; a.textContent = " افتح لوحة التحكم ↗";
-    note.appendChild(a);
-  }
-  form.after(note);
-}
-const steps3 = (n) => n === 1 ? "خطوة واحدة" : n === 2 ? "خطوتان" : n >= 3 && n <= 10 ? `${n} خطوات` : `${n} خطوة`;
-
 // Link to the FlockGuard dashboard (server.py --dashboard-port): same host, its own port.
-fetch("/api/info").then(r => r.ok ? r.json() : null).then(info => {
-  if (info && info.watch_only) watchOnly3(info);
+if (!LAB) fetch("/api/info").then(r => r.ok ? r.json() : null).then(info => {
   if (!info || !info.dashboard_port) return;
   const a = document.getElementById("dashLink");
   const farm = info.dashboard_farm ? `?farm=${encodeURIComponent(info.dashboard_farm)}` : "";
   a.href = `${location.protocol}//${location.hostname}:${info.dashboard_port}/${farm}`;
   a.hidden = false;
+  if ($("logLink")) { $("logLink").href = a.href.replace(/#.*$/, "") + "#log"; $("logLink").hidden = false; }
 }).catch(() => {});
 
-// ---------- the agent in the 3D house: steps, a label over each device it acts on, goals, worker, tour ----------
-const TOOL_AR = { get_flock_log: "قرأ سجل الفوج (النفوق)", get_readings: "قرأ الحساسات", get_history: "راجع السجل", get_guidance: "قرأ حدود مرجع Aviagen",
-  get_weather_forecast: "قرأ توقعات الطقس", get_recent_actions: "قرأ سجل الإجراءات", propose_action: "اقترح إجراءً",
-  send_alert: "أرسل تنبيهاً", write_report: "كتب تقريراً" };
-const escH = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+// ---------- the gateway: is it there, and a short label over each device it moves ----------
+// The assistant, its decisions and the approvals are on the dashboard only; this page is the simulated house.
 function valAr(device, value) {
   let v = value;
   try { v = JSON.parse(v); } catch { /* plain text */ }
@@ -1088,151 +892,34 @@ function devicePos3(device, section) {
 const agentBox = $("agentTags");
 const bubbles3 = [];
 let seenAct3 = 0, firstAct3 = true;
-function caption3(text, ms = 9000) {
-  const c = $("caption"); c.textContent = text; c.hidden = false;
-  clearTimeout(caption3.t); caption3.t = setTimeout(() => (c.hidden = true), ms);
-}
-// ---------- the agent's runs, explained step by step (what, why, what it found, the rules, the result) ----------
-const TOOL_INFO = {
-  get_readings: { icon: "📡", why: "يعرف الوضع الحالي في كل قسم: الحرارة والرطوبة والغازات وحالة الأجهزة" },
-  get_history: { icon: "📈", why: "يرى الاتجاه خلال الساعات الماضية، وكمية ما شربته الطيور مقارنة بالمتوقع لعمرها" },
-  get_guidance: { icon: "📘", why: "يأخذ الأرقام الصحيحة لعمر الفوج من دليل Aviagen" },
-  get_weather_forecast: { icon: "🌤", why: "يعرف إن كان الجو في الخارج سيبرد أو يسخن، قبل أن يفتح النوافذ أو يرفع الدفاية" },
-  get_recent_actions: { icon: "🗂", why: "يجيب عن «ماذا فعلت» و«لماذا» من سجل الإجراءات" },
-  propose_action: { icon: "🛠", why: "" },
-  send_alert: { icon: "🔔", why: "يُبلغ المالك بأمر مهم دون انتظار سؤال" },
-  write_report: { icon: "📝", why: "يوثّق ما وجده وما فعله، ويظهر ذلك في سجل القرارات وفي التقرير" },
-};
-const DEV_NAME3 = { set_target_temp: "الحرارة المستهدفة", worker_task: "مهمة للعامل", notify_vet: "إبلاغ البيطري",
-  isolate_section: "عزل القسم", set_limits: "تغيير الحدود", heater: "الدفاية", curtain: "النوافذ", fan: "المراوح",
-  mist: "الرذاذ", alarm: "الإنذار" };
-const CAT_TONE = { A: "ok", B: "ok", C: "warn", REJECT: "bad" };
-let runSel3 = null;          // index picked by the user; null = follow the latest run
-const html3 = {};             // last HTML per element: redraw only on change (keeps scroll and clicks steady)
-function setHtml3(id, h) { if (html3[id] !== h) { html3[id] = h; $(id).innerHTML = h; } }
-function mdLite(t) {          // the agent writes **bold** and "- " lists; show them as such, safely
-  return escH(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").split("\n").map((l) =>
-    /^\s*[-•]\s+/.test(l) ? `<span class="li">${l.replace(/^\s*[-•]\s+/, "")}</span>` : l).join("<br>");
-}
-function renderRuns3(ev, acts) {
-  const runs = [];
-  for (const e of ev) {
-    let d = {}; try { d = JSON.parse(e.detail); } catch { /* */ }
-    if (e.kind === "goal_received") runs.push({ goal: d.goal, source: d.source, ts: e.ts, steps: [], answer: null });
-    else if (e.kind === "agent_step" || e.kind === "goal_finished" || e.kind === "goal_step_limit") {
-      // runs overlap (the monitor and the owner at the same time): each event names its own goal
-      const g = String(d.goal || "");
-      let run = null;
-      for (let k = runs.length - 1; k >= 0 && !run; k--)
-        if (!runs[k].answer && g && String(runs[k].goal || "").startsWith(g.slice(0, 120))) run = runs[k];
-      run = run || runs[runs.length - 1];
-      if (!run) continue;
-      if (e.kind === "agent_step") run.steps.push(d); else run.answer = d.answer || "—";
-    }
-  }
-  if (!runs.length) return;
-  const recent = runs.slice(-6);
-  const idx = runSel3 != null && runSel3 < recent.length ? runSel3 : recent.length - 1;
-  const r = recent[idx];
-  const hhmm = (ts) => new Date(ts * 1000).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" });
-  $("runPick").hidden = recent.length < 2;
-  setHtml3("runPick", recent.map((x, i) =>
-    `<button type="button" data-run="${i}" class="${i === idx ? "on" : ""}" title="${escH(goalAr(x.goal || ""))}">` +
-    `${x.source === "monitor" ? "🛰 مراقبة" + ((String(x.goal).match(/section (\d+)/) || [])[1] ? " ق" + String(x.goal).match(/section (\d+)/)[1] : "") : "👤 المالك"}` +
-    ` · ${hhmm(x.ts)}${x.answer ? "" : " …"}</button>`).join(""));
-  $("agentRun").textContent = (r.answer ? "انتهى" : "يعمل الآن…") + (r.steps.length ? ` · ${steps3(r.steps.length)}` : "");
-  $("runGoal").hidden = false;
-  setHtml3("runGoal", `<span class="src">${r.source === "monitor" ? "🛰 بدأه المراقب الآلي من تلقاء نفسه" :
-    r.source === "telegram" ? "👤 هدف من المالك · تيليجرام" : "👤 هدف من المالك"} · ${hhmm(r.ts)}</span>` +
-    `<p>${escH(goalAr(r.goal || ""))}</p>`);
-  const byId = new Map(acts.map((a) => [a.id, a]));
-  setHtml3("agentSteps", r.steps.map((s, n) => {
-    const info = TOOL_INFO[s.tool] || { icon: "•", why: "" };
-    const a = s.args || {};
-    let title = TOOL_AR[s.tool] || s.tool, why = info.why, extra = "";
-    if (s.tool === "get_history" && a.section) title += ` · القسم ${a.section}`;
-    if (s.tool === "get_readings" && a.section) title += ` · القسم ${a.section}`;
-    if (s.tool === "propose_action") {
-      const dn = DEV_NAME3[a.device] || DEV_AR[a.device] || a.device;
-      const vt = valAr(a.device, JSON.stringify(a.value));
-      const long = typeof a.value === "string" && a.value.length > 50;          // a worker task, an alert…
-      title = long ? `${dn}${a.section ? ` · القسم ${a.section}` : ""}` : `${dn} ← ${vt}${a.section ? ` · القسم ${a.section}` : ""}`;
-      why = a.reason || "";
-      if (long) extra += `<div class="kv"><span>النص</span><details class="long"><summary>${escH(vt.slice(0, 90))}…</summary><p>${escH(vt)}</p></details></div>`;
-      const act = byId.get(s.action_id);
-      const cat = s.category || (act && act.category);
-      const tone = CAT_TONE[cat] || "muted";
-      const rules = (s.rule_ar || []).map((x) => `<li>${escH(x)}</li>`).join("");
-      extra += (a.expected_effect ? `<div class="kv"><span>الأثر المتوقع</span><p>${escH(a.expected_effect)}</p></div>` : "") +
-        `<div class="kv"><span>قرار القواعد</span><p><b class="pill ${tone}">${escH(s.category_ar || cat || "—")}</b></p>` +
-        (rules ? `<ul class="rules">${rules}</ul>` : "") + `</div>` +
-        `<div class="kv"><span>النتيجة</span><p class="res ${tone}">${escH(STATUS_AR[s.status] || s.found_ar || s.status || "—")}` +
-        (act && act.ack_ms != null ? ` · تأكيد الجهاز بعد ${Math.round(act.ack_ms)} ms` : "") + `</p></div>`;
-    }
-    const found = s.tool !== "propose_action" && s.found_ar ?
-      `<div class="kv"><span>ما وجده</span><p class="found">${escH(s.found_ar).replace(/\n/g, "<br>")}</p></div>` : "";
-    return `<li class="step ${s.tool === "propose_action" ? "act" : "read"}">` +
-      `<div class="step-head"><span class="ico">${info.icon}</span><b>${n + 1}. ${escH(title)}</b></div>` +
-      (why ? `<div class="kv"><span>السبب</span><p>${escH(why)}</p></div>` : "") + found + extra + `</li>`;
-  }).join("") || `<li class="empty">بدأ الوكيل، ويفكّر في الخطوة الأولى…</li>`);
-  $("runAnswer").hidden = !r.answer;
-  if (r.answer) setHtml3("runAnswer", `<div class="ans-head">💬 جواب الوكيل للمالك</div><div class="ans-body">${mdLite(r.answer)}</div>`);
-}
-$("runPick").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-run]"); if (!b) return;
-  const i = +b.dataset.run;
-  runSel3 = b.classList.contains("on") && i === $("runPick").children.length - 1 ? null : i;
-  pollAgent3();
-});
-async function pollAgent3() {
+async function pollGateway3() {
   try {
-    const [ra, re] = await Promise.all([fetch("/gw/actions"), fetch("/gw/events?hours=2")]);
-    if (!ra.ok || !re.ok) return;
-    const acts = await ra.json(), ev = await re.json();
+    const ra = await fetch("/gw/actions");
+    if (!ra.ok) throw new Error("gateway");
+    const acts = await ra.json();
+    $("agentLive").className = "live ok"; $("agentTxt").textContent = "البوابة متصلة";
     for (const a of acts.slice().sort((x, y) => x.id - y.id)) {
       if (a.id <= seenAct3) continue;
       seenAct3 = a.id;
-      if (firstAct3) continue;
+      if (firstAct3 || a.status !== "done" || !["curtain", "heater", "fan", "mist", "alarm"].includes(a.device)) continue;      // only what really moved
       const el = document.createElement("div");
-      el.className = "tag " + (a.category === "REJECT" ? "reject" : "agent");
-      el.innerHTML = `الوكيل: ${escH(DEV_AR[a.device] || a.device)} ${escH(valAr(a.device, a.value)).slice(0, 40)}` +
-        `<small>${a.category === "REJECT" ? "رفضته القواعد" : "الفئة " + escH(a.category) + " · " + escH(STATUS_AR[a.status] || a.status)}</small>`;
+      el.className = "tag agent";
+      el.textContent = `${DEV_AR[a.device]} ← ${valAr(a.device, a.value)}`;
       agentBox.appendChild(el);
       bubbles3.push({ el, pos: devicePos3(a.device, a.section), until: performance.now() + 12000 });
-      caption3(`الوكيل ${a.category === "REJECT" ? "اقترح وردّته القواعد" : "قرّر"}: ${DEV_AR[a.device] || a.device} ` +
-        `${valAr(a.device, a.value)}${a.section ? " في القطاع " + a.section : ""} · الفئة ${a.category} · ${STATUS_AR[a.status] || a.status}`);
     }
     firstAct3 = false;
-    renderRuns3(ev, acts);
-  } catch { /* the gateway may be starting */ }
+  } catch {
+    $("agentLive").className = "live bad"; $("agentTxt").textContent = "البوابة متوقفة";
+  }
 }
-setInterval(pollAgent3, 3000);
-pollAgent3();
-async function sendGoal3(text) {
-  if (!text) return;
-  caption3("أُرسل الهدف إلى الوكيل: " + text, 6000);
-  $("agentRun").textContent = "يعمل الوكيل على الهدف…"; runSel3 = null;
-  const r = await post("/gw/goals", { goal: text });
-  if (r && r.error && !r.running) { $("agentRun").textContent = "لم يُرسل الهدف"; caption3(/watch-only/.test(r.error) ?
-    "هذا العرض للمشاهدة فقط: أرسل الهدف من لوحة التحكم بعد تسجيل الدخول" : "لم يُرسل الهدف: " + r.error, 12000); return; }
-  if (r && /no language model/.test(r.answer || "")) caption3("الوكيل متوقف: لا مفتاح DeepSeek، أو شغّل run_local.py مع --agent", 12000);
-  pollAgent3();
-}
-$("goalForm").addEventListener("submit", (e) => { e.preventDefault(); sendGoal3($("goalIn").value.trim()); });
-document.addEventListener("click", (e) => {
-  const g = e.target.closest("[data-goal]");
-  if (!g) return;
-  $("goalIn").value = g.dataset.goal;
-  if (g.dataset.fill != null) $("goalIn").focus();   // a worker's observation: he edits it, then sends
-  else sendGoal3(g.dataset.goal);
-});
-
+if (!LAB) { setInterval(pollGateway3, 3000); pollGateway3(); }
 // the worker: walks to the sector of the latest worker event
 const workerModel = makeWorker();
 const worker3 = workerModel.group;
 worker3.position.copy(W3(HL + 4.5, 6.5, 0));    // outside the east door
 scene.add(worker3);
-hoverable(worker3, () => ["العامل", workerSaid && performance.now() < workerUntil ? workerSaid : "جاهز لمهام الوكيل"]);
+hoverable(worker3, () => ["العامل", workerSaid && performance.now() < workerUntil ? workerSaid : "جاهز للمهام"]);
 const workerTag = document.createElement("div"); workerTag.className = "tag worker"; workerTag.textContent = "العامل"; agentBox.appendChild(workerTag);
 let workerGoal3 = worker3.position.clone(), lastWorkerT = -1, workerSaid = "", workerUntil = 0;
 
@@ -1245,7 +932,7 @@ const TOUR3 = () => {
   return legs;
 };
 let tour3 = null;
-$("tourBtn").addEventListener("click", () => { tour3 = tour3 ? null : { i: 0, legs: TOUR3() }; if (tour3) nextLeg3(); });
+if ($("tourBtn")) $("tourBtn").addEventListener("click", () => { tour3 = tour3 ? null : { i: 0, legs: TOUR3() }; if (tour3) nextLeg3(); });
 function nextLeg3() {
   if (!tour3 || tour3.i >= tour3.legs.length) { tour3 = null; return; }
   const [p, l] = tour3.legs[tour3.i++];
@@ -1261,9 +948,8 @@ function updateAgent3d(dt) {
       lastWorkerT = w.t;
       const s = Math.max(1, Math.min(NS(), Number(w.section) || Number((String(w.text).match(/S(\d)/) || [])[1]) || 1));
       workerGoal3 = W3(SL() * (s - 1) + SL() / 2, 10.5, 0);
-      const txt = String(w.text || ""), job = (txt.match(/task #\d+: (\w+)/) || [])[1];
-      const JOB = { fix_leak: "إصلاح التسريب", replace_litter: "تبديل الفرشة الرطبة", check: "تفقّد", isolate: "عزل القطاع" };
-      workerSaid = / got task /.test(txt) ? `مهمة جديدة: ${JOB[job] || job || ""}` : / on task /.test(txt) ? `يعمل على: ${JOB[job] || job || ""}` :
+      const txt = String(w.text || ""), job = (txt.match(/task #\w+: (\w+)/) || [])[1];
+      workerSaid = /: already on it$/.test(txt) ? "يعمل على هذه المهمة" : / got task /.test(txt) ? `مهمة جديدة: ${JOB_AR[job] || job || ""}` : / on task /.test(txt) ? `يعمل على: ${JOB_AR[job] || job || ""}` :
         /replaced|fixed|cleaned|checked|done/.test(txt) ? "أنهى المهمة ✓" : txt.replace(/^S\d:?\s*/, "").slice(0, 60);
       workerUntil = now + 10000;
     }
@@ -1281,7 +967,10 @@ function updateAgent3d(dt) {
     if (ok) { el.style.left = ((v.x + 1) / 2) * w + "px"; el.style.top = ((1 - v.y) / 2) * h + "px"; }
   };
   workerTag.textContent = now < workerUntil ? "العامل: " + workerSaid : "العامل";
-  place3(workerTag, worker3.position.clone().add(new THREE.Vector3(0, 1.9, 0)));
+  agentBox.hidden = !$("showLabels").checked;         // «اللافتات» covers every label: the worker's and the devices' too
+  worker3.visible = $("showWorker").checked;          // hidden, he still does his jobs
+  if (worker3.visible) place3(workerTag, worker3.position.clone().add(new THREE.Vector3(0, 1.9, 0)));
+  else workerTag.style.display = "none";
   for (let i = bubbles3.length - 1; i >= 0; i--) {
     const b = bubbles3[i];
     if (now > b.until) { b.el.remove(); bubbles3.splice(i, 1); continue; }

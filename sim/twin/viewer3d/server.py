@@ -3,6 +3,8 @@
     cd sim/twin                (in the flockguard repo)
     .venv\\Scripts\\python viewer3d\\server.py          # http://127.0.0.1:8901
 
+lab.html            «تجربة السيناريوهات»: a private house in the visitor's browser (lab/, ../lab.py)
+GET  /api/lab       the numbers that house needs (house.toml, Aviagen)
 GET  /api/stream    Server-Sent Events: house state, readings, commands, acks
 POST /api/control   JSON -> flockguard/house/control
 POST /api/cmd       {"section": 1, "device": "curtain", "value": 40} -> waits for the ack
@@ -31,7 +33,9 @@ from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
-HERE = Path(__file__).parent
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+LAB_AGENT = "/gw/lab/agent"         # the scenario page's agent: a house in memory, never the main one
 
 
 class Hub:
@@ -151,7 +155,7 @@ class Handler(SimpleHTTPRequestHandler):
         req = urllib.request.Request(url, data=body, method=method, headers=headers)
         # an agent run takes many seconds (DeepSeek calls); 8 s cut it off and the page said the gateway was
         # down while the run went on (16 Dec)
-        slow = method == "POST" and self.path.split("?")[0] in ("/gw/goals", "/gw/goal")
+        slow = method == "POST" and self.path.split("?")[0] in ("/gw/goals", "/gw/goal", LAB_AGENT)
         try:
             with urllib.request.urlopen(req, timeout=300 if slow else 8) as r:
                 data, code = r.read(), r.status
@@ -185,6 +189,9 @@ class Handler(SimpleHTTPRequestHandler):
             if self.watch_only and self.path.split("?")[0] in ("/gw/docs", "/gw/openapi.json", "/gw/redoc"):
                 return self._json(403, {"error": "watch-only viewer: the gateway API docs need a password"})
             return self._proxy("GET")
+        if self.path == "/api/lab":
+            from lab import house_numbers
+            return self._json(200, house_numbers())
         if self.path == "/api/info":   # where the FlockGuard dashboard is, for the header link
             return self._json(200, {"dashboard_port": self.dashboard_port, "dashboard_farm": self.dashboard_farm,
                                     "watch_only": self.watch_only and not self.open_control,
@@ -210,10 +217,13 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         if not self._allowed():
             return
-        if self.watch_only and not self.open_control and \
+        if self.watch_only and not self.open_control and self.path != LAB_AGENT and \
                 not (self.open_goals and self.path.split("?")[0] == "/gw/goals"):
             return self._json(403, {"error": "watch-only viewer (--open): approvals, goals and controls need a password"})
         n = int(self.headers.get("Content-Length", "0"))
+        if not 0 <= n <= (200_000 if self.watch_only else 20_000_000):      # checked before anything is read
+            self.close_connection = True
+            return self._json(413, {"error": "too large"})
         raw = self.rfile.read(n) or b"{}"
         if self.path.startswith("/gw/"):
             return self._proxy("POST", raw)

@@ -30,7 +30,7 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SESSION_DAYS = 14
 ROLES = ("admin", "owner", "worker")
 ROLE_AR = {"admin": "مدير المنصة", "owner": "مالك", "worker": "عامل"}
@@ -98,6 +98,22 @@ CREATE TABLE IF NOT EXISTS audit (
   action TEXT NOT NULL,
   detail TEXT NOT NULL DEFAULT ''
 );
+-- a farmer asks for an account on «اطلب حساباً»; the platform admin approves (customer + farm + owner) or refuses
+CREATE TABLE IF NOT EXISTS signup_requests (
+  id INTEGER PRIMARY KEY,
+  ts REAL NOT NULL,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  area TEXT NOT NULL DEFAULT '',
+  house_type TEXT NOT NULL DEFAULT '',
+  birds INTEGER,
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  decided_by INTEGER,
+  decided_at REAL,
+  customer_id INTEGER,
+  reason TEXT NOT NULL DEFAULT ''
+);
 CREATE INDEX IF NOT EXISTS idx_users_customer ON users(customer_id);
 CREATE INDEX IF NOT EXISTS idx_farms_customer ON farms(customer_id);
 CREATE INDEX IF NOT EXISTS idx_houses_farm ON houses(farm_id);
@@ -160,7 +176,20 @@ class PortalDB:
             self.conn.execute("PRAGMA journal_mode = WAL")
             self.conn.execute("PRAGMA synchronous = NORMAL")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    def _migrate(self) -> None:
+        """v2 (22 Dec): the person's phone, and which device each session is on and when it was last used."""
+        def cols(t):
+            return {r[1] for r in self.conn.execute(f"PRAGMA table_info({t})")}
+        if "phone" not in cols("users"):
+            self.conn.execute("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''")
+        have = cols("sessions")
+        if "device" not in have:
+            self.conn.execute("ALTER TABLE sessions ADD COLUMN device TEXT NOT NULL DEFAULT ''")
+        if "last_seen" not in have:
+            self.conn.execute("ALTER TABLE sessions ADD COLUMN last_seen REAL")
 
     # small helpers
     def q(self, sql: str, args=()) -> list[dict]:
@@ -222,7 +251,7 @@ class PortalDB:
                         "VALUES (?, ?, ?, ?, ?, ?, ?)",
                         (username, name, role, customer_id, hash_password(password), int(must_change), time.time()))
 
-    def login(self, username: str, password: str) -> tuple[str, dict] | None:
+    def login(self, username: str, password: str, device: str = "") -> tuple[str, dict] | None:
         u = self.one("SELECT * FROM users WHERE username = ?", ((username or "").strip(),))
         # always spend the scrypt time, so a wrong username is not faster than a wrong password
         ok = check_password(password or "", u["pw_hash"] if u else hash_password("x" * 12))
@@ -234,8 +263,8 @@ class PortalDB:
                 return None
         token = secrets.token_urlsafe(32)
         now = time.time()
-        self.run("INSERT INTO sessions (token_hash, user_id, created, expires) VALUES (?, ?, ?, ?)",
-                 (_h(token), u["id"], now, now + SESSION_DAYS * 86400))
+        self.run("INSERT INTO sessions (token_hash, user_id, created, expires, device, last_seen) VALUES (?, ?, ?, ?, ?, ?)",
+                 (_h(token), u["id"], now, now + SESSION_DAYS * 86400, device[:120], now))
         self.run("UPDATE users SET last_login = ? WHERE id = ?", (now, u["id"]))
         self.run("DELETE FROM sessions WHERE expires < ?", (now,))
         return token, u
@@ -245,10 +274,12 @@ class PortalDB:
         account applies at once)."""
         if not token:
             return None
-        row = self.one("SELECT u.*, s.expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
-                       (_h(token),))
+        row = self.one("SELECT u.*, s.expires, s.last_seen AS session_seen, s.rowid AS session_id FROM sessions s "
+                       "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?", (_h(token),))
         if not row or row["expires"] < time.time() or not row["active"]:
             return None
+        if not row["session_seen"] or time.time() - row["session_seen"] > 60:     # «آخر استخدام», at most once a minute
+            self.run("UPDATE sessions SET last_seen = ? WHERE token_hash = ?", (time.time(), _h(token)))
         if row["customer_id"] is not None:
             c = self.one("SELECT active FROM customers WHERE id = ?", (row["customer_id"],))
             if not c or not c["active"]:
@@ -267,6 +298,15 @@ class PortalDB:
         if p:
             raise PortalError(400, p)
         self.run("UPDATE users SET pw_hash = ?, must_change = ? WHERE id = ?", (hash_password(pw), int(must_change), user_id))
+
+    # ---------- my sessions (the devices I'm signed in on) ----------
+    def sessions_of(self, user_id: int) -> list[dict]:
+        return self.q("SELECT rowid AS id, created, last_seen, device FROM sessions WHERE user_id = ? AND expires > ? "
+                      "ORDER BY COALESCE(last_seen, created) DESC", (user_id, time.time()))
+
+    def end_session(self, user_id: int, session_id: int) -> bool:
+        with self.lock:
+            return self.conn.execute("DELETE FROM sessions WHERE rowid = ? AND user_id = ?", (session_id, user_id)).rowcount > 0
 
     # ---------- what a person may see ----------
     def visible_farms(self, user: dict, customer_id: int | None = None) -> list[dict]:

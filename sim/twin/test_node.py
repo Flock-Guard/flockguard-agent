@@ -101,7 +101,9 @@ def wait_port(port, timeout=15):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
-    amqtt = HERE / ".venv" / "Scripts" / "amqtt.exe"
+    # the venv's broker: Scripts\amqtt.exe on Windows, bin/amqtt on Linux and macOS
+    win = HERE / ".venv" / "Scripts" / "amqtt.exe"
+    amqtt = win if win.exists() else HERE / ".venv" / "bin" / "amqtt"
     broker = subprocess.Popen([str(amqtt), "-c", str(HERE / "broker.yaml")],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     node = None

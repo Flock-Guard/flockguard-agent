@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>المشكلة وإثباتها · FlockGuard</title>
+<style>
+@font-face{font-family:Plex;font-weight:400;src:url(fonts/IBMPlexSansArabic-Regular.woff2) format("woff2")}
+@font-face{font-family:Plex;font-weight:600;src:url(fonts/IBMPlexSansArabic-SemiBold.woff2) format("woff2")}
+@font-face{font-family:Plex;font-weight:700;src:url(fonts/IBMPlexSansArabic-Bold.woff2) format("woff2")}
+@font-face{font-family:Naskh;font-weight:600;src:url(fonts/NotoNaskhArabic-SemiBold.ttf) format("truetype")}
+@font-face{font-family:Naskh;font-weight:700;src:url(fonts/NotoNaskhArabic-Bold.ttf) format("truetype")}
+:root{--paper:#f5f2ec;--ink:#1d2523;--ink2:#3c4744;--mute:#6e7875;--rule:#d9d3c7;--teal:#0e5a5c;--red:#b4432b;--amber:#b8811c}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#2a2f2e;overflow:hidden}
+body{font-family:Plex,system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform:translate(-50%,-50%);transform-origin:center;overflow:hidden;background:var(--paper)}
+.slide{position:absolute;inset:0;opacity:0;visibility:hidden;transition:opacity .5s ease,visibility 0s linear .5s}
+.slide.on{opacity:1;visibility:visible;transition:opacity .5s ease}
+/* running head, page number, footnote */
+.head{position:absolute;top:56px;right:130px;display:flex;align-items:center;gap:14px;font-size:22px;color:var(--mute);z-index:3}
+.head b{color:var(--ink);font-weight:600}.head svg{width:28px;height:28px;color:var(--teal)}
+.head i{width:1px;height:20px;background:var(--rule)}
+.pg{position:absolute;top:58px;left:130px;font-size:22px;color:var(--mute);direction:ltr;z-index:3;font-variant-numeric:tabular-nums}
+.foot{position:absolute;bottom:52px;right:130px;left:130px;padding-top:16px;border-top:1px solid var(--rule);font-size:21px;color:var(--mute);line-height:1.5;z-index:3}
+.foot b{color:var(--ink2);font-weight:600}
+.body{position:absolute;top:150px;bottom:150px;right:130px;left:130px}
+.kick{font-size:27px;font-weight:600;color:var(--teal);margin-bottom:10px}
+h1{font-family:Naskh,serif;font-weight:700;font-size:74px;line-height:1.3;letter-spacing:0;color:var(--ink)}
+p{font-size:32px;line-height:1.65;color:var(--ink2)}
+/* photo pages: the photo runs to the edge on the left, the text sits on the right */
+.photo{position:absolute;top:0;bottom:0;left:0;width:47%;overflow:hidden}
+.photo img{width:100%;height:100%;object-fit:cover;display:block}
+.photo .cap{position:absolute;left:0;right:0;bottom:0;padding:70px 40px 30px;background:linear-gradient(transparent,rgba(10,14,13,.72));color:#f1eee8;font-size:21px;line-height:1.45}
+.photo-page .head,.photo-page .foot,.photo-page .body{right:110px}
+.photo-page .foot,.photo-page .body{left:calc(47% + 90px)}.photo-page .pg{left:calc(47% + 90px)}
+.lines{margin-top:44px;border-top:1px solid var(--rule)}
+.lines div{padding:22px 0;border-bottom:1px solid var(--rule)}
+.lines b{display:block;font-size:33px;font-weight:600;line-height:1.35}
+.lines span{display:block;font-size:26px;color:var(--mute);margin-top:4px}
+/* big figures */
+.figs{display:flex;gap:0;margin-top:70px}
+.figs .num{font-size:150px}
+.fig{flex:1;padding-left:60px;margin-left:60px;border-left:1px solid var(--rule)}
+.fig:last-child{border-left:0;margin-left:0;padding-left:0}
+.num{font-family:Naskh,serif;font-weight:700;font-size:190px;line-height:1;color:var(--red);direction:ltr;text-align:right;white-space:nowrap}
+.approx{font-size:30px;font-weight:600;color:var(--red);margin-bottom:4px}
+.fig p{margin-top:22px;font-size:33px;color:var(--ink);line-height:1.5}
+.fig .meta{font-size:24px;color:var(--mute);margin-top:6px}
+/* quote */
+blockquote{margin-top:40px;font-family:Naskh,serif;font-weight:600;font-size:52px;line-height:1.55;color:var(--ink)}
+blockquote .en{display:block;font-family:Georgia,"Times New Roman",serif;font-style:italic;font-weight:400;font-size:28px;line-height:1.5;color:var(--mute);direction:ltr;text-align:left;margin-bottom:18px}
+.who{margin-top:20px;font-size:24px;color:var(--mute)}
+.who::before{content:"— ";}
+/* Jordan: quote beside the figure */
+.duo{display:grid;grid-template-columns:1.25fr .75fr;gap:90px;margin-top:56px;align-items:start}
+.duo .side{border-right:1px solid var(--rule);padding-right:60px}
+.duo .side .num{font-size:170px}
+.note{margin-top:40px;font-size:27px;color:var(--ink2);line-height:1.6;padding-top:22px;border-top:1px solid var(--rule)}
+/* ammonia scale (right to left: 0 on the right) */
+.scale{position:relative;margin:150px 20px 0}
+.seg{display:grid;grid-template-columns:10fr 10fr 5fr 5fr;height:14px}
+.seg i:nth-child(1){background:#9fb8b3}.seg i:nth-child(2){background:#d9b25c}.seg i:nth-child(3){background:#c9774f}.seg i:nth-child(4){background:var(--red)}
+.ticks{position:relative;height:60px}
+.ticks span{position:absolute;top:14px;transform:translateX(50%);font-size:26px;color:var(--mute);font-variant-numeric:tabular-nums}
+.ticks span::before{content:"";position:absolute;top:-14px;right:50%;width:1px;height:12px;background:var(--mute)}
+.zl{display:grid;grid-template-columns:10fr 10fr 5fr 5fr;margin-top:6px}
+.zl div{padding:0 14px 0 0;border-right:1px solid var(--rule);font-size:27px;line-height:1.35;color:var(--ink2)}
+.zl b{display:block;font-size:28px;color:var(--ink)}
+.nose{position:absolute;top:-112px;bottom:-4px;right:calc(20/30*100%);border-right:2px solid var(--ink)}
+.nose span{position:absolute;top:0;right:12px;white-space:nowrap;font-size:27px;font-weight:600}
+.gapb{position:absolute;top:-46px;right:calc(10/30*100%);width:calc(10/30*100%);height:30px;border:2px solid var(--amber);border-bottom:0}
+.gapb span{position:absolute;top:-40px;right:0;left:0;text-align:center;font-size:25px;color:var(--amber);font-weight:600}
+.after{display:grid;grid-template-columns:1fr 1fr;gap:80px;margin-top:80px}
+.after p{font-size:31px;color:var(--ink)}
+.after b{font-family:Naskh,serif;font-weight:700;font-size:44px;color:var(--red)}
+/* survey chart */
+.field{display:grid;grid-template-columns:1.35fr .65fr;gap:80px;margin-top:46px}
+.bar{display:grid;grid-template-columns:430px 1fr 100px;align-items:center;gap:24px;padding:13px 0;border-bottom:1px solid var(--rule)}
+.bar:first-child{border-top:1px solid var(--rule)}
+.bl{font-size:28px;color:var(--ink);white-space:nowrap}
+.bt{height:16px;background:#e7e2d8;position:relative}
+.bt i{position:absolute;top:0;bottom:0;right:0;width:0;background:var(--teal);transition:width .9s cubic-bezier(.2,.7,.2,1)}
+.on .bt i{width:var(--w)}
+.bv{font-size:28px;font-weight:600;color:var(--ink);white-space:nowrap}
+.fnote{font-size:22px;color:var(--mute);margin-top:18px;line-height:1.5}
+.side2{border-right:1px solid var(--rule);padding-right:50px}
+.side2 h3{font-family:Naskh,serif;font-weight:700;font-size:40px;line-height:1.35}
+.side2 .sub{font-size:23px;color:var(--mute);margin:8px 0 18px}
+.side2 div{font-size:28px;line-height:1.45;padding:14px 0;border-top:1px solid var(--rule);color:var(--ink)}
+/* needs */
+.needs{display:grid;grid-template-columns:1fr 1fr;gap:0 90px;margin-top:54px}
+.need{display:grid;grid-template-columns:80px 1fr;gap:10px;padding:26px 0;border-top:1px solid var(--rule)}
+.need .n{font-family:Naskh,serif;font-weight:700;font-size:60px;line-height:1;color:var(--teal)}
+.need b{display:block;font-size:35px;font-weight:600}
+.need span{display:block;font-size:27px;color:var(--ink2);margin-top:6px;line-height:1.5}
+.water{margin-top:30px;font-size:27px;color:var(--ink2);padding-top:20px;border-top:1px solid var(--rule)}
+.water b{color:var(--teal);font-weight:600}
+.sign{position:absolute;left:0;bottom:0;display:flex;align-items:center;gap:14px;font-size:36px;font-weight:700;color:var(--ink)}
+.sign svg{width:46px;height:46px;color:var(--teal)}
+/* gentle entrance */
+.f{opacity:0;transition:opacity .6s ease}
+.on .f{opacity:1}
+.on .f2{transition-delay:.25s}.on .f3{transition-delay:.5s}
+#help{position:fixed;left:14px;bottom:8px;font:13px Plex,sans-serif;color:#9aa;}
+#notes{position:fixed;inset:auto 0 0 0;background:rgba(20,24,23,.96);color:#eee;font:24px/1.6 Plex,sans-serif;padding:18px 40px;display:none;direction:rtl;max-height:36vh;overflow:auto}
+body.shownotes #notes{display:block}body.rec #help{display:none}
+@media (prefers-reduced-motion:reduce){.slide,.f,.bt i{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="stage">
+
+<section class="slide photo-page" data-src="مقترح فريق PAT (المرحلة الأولى)، القسم 2 · الصورة: Tanvir Khondokar على Pexels (رخصة Pexels)" data-notes="بالمداجن المفتوحة الصغيرة بسوريا والأردن، دخل المربّي كلّه معلّق على فوج مدّته حوالي 40 يوم. والستائر والتدفئة بتنشغل باليد، حسب خبرة العامل.">
+  <figure class="photo"><img src="img/real-open-house.jpg" alt="مدجنة مفتوحة الجوانب بشبك وستارة، فيها دجاج تسمين ومشارب"><figcaption class="cap">مدجنة مفتوحة الجوانب: شبك وستارة بدل الجدران. تصوير Tanvir Khondokar / Pexels</figcaption></figure>
+  <div class="body">
+    <div class="kick">من المتأثر</div>
+    <h1>مداجن صغيرة مفتوحة،<br>تُدار باليد</h1>
+    <div class="lines f f2">
+      <div><b>دخل المربّي معلّق بفوج واحد</b><span>دجاج تسمين، نحو 40 يوماً للفوج</span></div>
+      <div><b>الستائر والتدفئة باليد</b><span>حسب خبرة العامل وميزان حرارة</span></div>
+      <div><b>صغار المربّين في سوريا والأردن</b><span>ستائر ونوافذ جانبية، بلا متحكّمات</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide photo-page" data-src="صحيفة الوطن (سوريا)، 18 تموز 2023 و16 آب 2023 · الصورة: raja j على Pexels" data-notes="وغلطة وحدة بالمناخ غالية: بصيف 2023 نفق حوالي 20% من دجاج التسمين بسوريا، وبعض المزارع خسرت 60 لـ 70%.">
+  <figure class="photo" style="width:30%"><img src="img/real-broilers.jpg" alt="دجاج تسمين حول معلف"><figcaption class="cap">تصوير raja j / Pexels</figcaption></figure>
+  <div class="body" style="left:calc(30% + 90px)">
+    <div class="kick">حجم الضرر · سوريا</div>
+    <h1>خطأ واحد في المناخ يكلّف الفوج</h1>
+    <div class="figs f f2">
+      <div class="fig"><div class="approx">نحو</div><div class="num">20%</div><p>من دجاج التسمين في سوريا نفق</p><div class="meta">صيف 2023 · حرّ وانقطاع كهرباء</div></div>
+      <div class="fig"><div class="approx" aria-hidden="true" style="visibility:hidden">نحو</div><div class="num">60–70%</div><p>خسائر بعض المداجن</p><div class="meta">صيف 2023 · سوريا</div></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-src="الأنباط، 7 كانون الأول 2026: رئيس جمعية مستثمري الدواجن، ومدير مراقبة الأسواق في وزارة الصناعة والتجارة" data-notes="وبالأردن المشكلة هي الفرق بين الليل والنهار: بتشرين الثاني الماضي وصل النفوق بمزارع الدواجن لحوالي 20%، بسبب التقلبات الجوية والتباين الكبير بين حرارة الليل والنهار، حسب جمعية مستثمري الدواجن. وكلفة التدفئة والشتاء عم تخلّي مزارع صغيرة مفتوحة تخفّف شغلها.">
+  <div class="body">
+    <div class="kick">حجم الضرر · الأردن</div>
+    <h1>الخطر في الفرق بين الليل والنهار</h1>
+    <div class="duo">
+      <div class="f f2">
+        <blockquote>«بسبب التقلبات الجوية والتباين الكبير في درجات الحرارة بين الليل والنهار»</blockquote>
+        <div class="who">رئيس جمعية مستثمري الدواجن، عن سبب النفوق في تشرين الثاني 2026</div>
+        <div class="note">والشتاء وكلفة التدفئة يدفعان مزارع صغيرة تعتمد التربية المفتوحة إلى تقليل نشاطها، بحسب وزارة الصناعة والتجارة.</div>
+      </div>
+      <div class="side f f3"><div class="approx">نحو</div><div class="num">20%</div><p style="font-size:31px;color:var(--ink);margin-top:20px">نفوق في مزارع الدواجن</p><div class="fig"><div class="meta">تشرين الثاني 2026</div></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide photo-page" data-src="Aviagen, Indian River Broiler Management Handbook 2025، ص 69–70 · مقترح PAT، القسم 2 · الصورة: Ramdas Aswale على Pexels" data-notes="ليش؟ دليل Aviagen نفسه بيقول إنو ضبط ستائر المدجنة المفتوحة شغل 24 ساعة باليوم وصعب كتير يزبط. وبالليل ما حدا بيراقب، والأجهزة التجارية معمولة للمداجن المسكّرة وغالية.">
+  <figure class="photo"><img src="img/real-brooding.jpg" alt="منطقة تحضين بستائر بلاستيكية ومصابيح تدفئة فوق الصيصان"><figcaption class="cap">تحضين بستائر بلاستيكية ومصابيح تدفئة. تصوير Ramdas Aswale / Pexels</figcaption></figure>
+  <div class="body">
+    <div class="kick">لماذا يحدث</div>
+    <h1>دليل التربية نفسه يقولها</h1>
+    <blockquote class="f f2"><span class="en">“Managing the curtains to maintain bird comfort is a 24-hour-per-day job and extremely difficult to get correct.”</span>«ضبط الستائر لراحة الطيور عمل على مدار 24 ساعة، وصعب جداً أن يُضبط صحيحاً.»</blockquote>
+    <div class="who">Aviagen، دليل إدارة دجاج التسمين 2025، ص 69</div>
+    <div class="lines f f3" style="margin-top:36px"><div><b>في الليل لا أحد يراقب</b></div><div><b>المتحكّمات التجارية للمداجن المغلقة، وغالية</b></div></div>
+  </div>
+</section>
+
+<section class="slide" data-src="Aviagen 2025، الجدول 6.1 ص 68 (آثار ملوّثات هواء المدجنة) · استبيان PAT، 26–28 تشرين الثاني 2026" data-notes="والخطر الأكبر ما بينشاف: الأمونيا. الدليل بيقول فوق 10 جزء بالمليون بتأذي سطح الرئة، وفوق 20 بتزيد أمراض التنفس. والإنسان ما بيشمّها إلا من 20. يعني لما العامل يشمّ الريحة، يكون الضرر بلّش. وولا مربّي من الخمسة اللي سألناهم عنده جهاز غازات.">
+  <div class="body">
+    <div class="kick">الخطر الذي لا يُرى</div>
+    <h1>حين يشمّ العامل الأمونيا، يكون الضرر قد بدأ</h1>
+    <div class="scale f f2" role="img" aria-label="الأمونيا بالجزء في المليون: أقل من 10 مثالي، فوق 10 يضر سطح الرئة، فوق 20 يزيد أمراض التنفس، فوق 25 قد يبطئ النمو، والأنف يلاحظها من 20">
+      <div class="gapb"><span>ضرر لا يُشَمّ</span></div>
+      <div class="nose"><span>الأنف يلاحظها هنا</span></div>
+      <div class="seg"><i></i><i></i><i></i><i></i></div>
+      <div class="ticks"><span style="right:0">0</span><span style="right:33.33%">10</span><span style="right:66.67%">20</span><span style="right:83.33%">25</span><span style="right:100%">30</span></div>
+      <div class="zl"><div><b>أقل من 10</b>مثالي</div><div><b>فوق 10</b>يضرّ سطح الرئة</div><div><b>فوق 20</b>أمراض التنفّس</div><div><b>فوق 25</b>نموّ أبطأ</div></div>
+    </div>
+    <div class="after f f3"><p><b>5 من 5</b> مربّين سألناهم لا يملكون جهازاً لقياس الغازات.</p><p>الأرقام بالجزء في المليون، من جدول آثار ملوّثات هواء المدجنة في دليل التربية.</p></div>
+  </div>
+</section>
+
+<section class="slide" data-src="استبيان PAT، 21 سؤالاً، 26–28 تشرين الثاني 2026 (الجدول 2 في المقترح) · مقابلتان مسجّلتان (الجدول 3؛ الأسماء في المقترح فقط)" data-notes="استبياننا على 5 مربّين: 4 قالوا النفوق والمرض مشكلتهم الأساسية، و3 بيقرّروا التهوية والتدفئة بالعين والخبرة، و3 عندهم انقطاع كهربا. ومقابلتين مسجّلتين مع طبيب بيطري ومربّي أكّدوا: الحرارة والتهوية والرطوبة لازم تنضبط مع بعض، والغازات والمي لازم تنراقب.">
+  <div class="body">
+    <div class="kick">من الميدان</div>
+    <h1>سألنا المربّين أنفسهم</h1>
+    <div class="field">
+      <div class="f f2"><div class="bars"><div class="bar"><span class="bl">بلا جهاز لقياس الغازات</span><span class="bt"><i style="--w:100%"></i></span><span class="bv">5 من 5</span></div><div class="bar"><span class="bl">يريدون نظاماً ذكياً للمراقبة</span><span class="bt"><i style="--w:100%"></i></span><span class="bv">5 من 5</span></div><div class="bar"><span class="bl">النفوق والمرض مشكلة رئيسية</span><span class="bt"><i style="--w:80%"></i></span><span class="bv">4 من 5</span></div><div class="bar"><span class="bl">يرون السعر المناسب 300 $ أو أقل</span><span class="bt"><i style="--w:80%"></i></span><span class="bv">4 من 5</span></div><div class="bar"><span class="bl">يقرّرون بالعين والخبرة، لا بجهاز</span><span class="bt"><i style="--w:60%"></i></span><span class="bv">3 من 5</span></div><div class="bar"><span class="bl">يعانون انقطاع الكهرباء</span><span class="bt"><i style="--w:60%"></i></span><span class="bv">3 من 5</span></div><div class="bar"><span class="bl">يعانون غلاء التدفئة والتبريد</span><span class="bt"><i style="--w:60%"></i></span><span class="bv">3 من 5</span></div></div><p class="fnote">5 مربّين (حلب 4، درعا 1)، 4 منهم بخبرة تزيد عن 5 سنوات. نتائج استطلاعية لا تمثّل كل المربّين.</p></div>
+      <div class="side2 f f3"><h3>ومن مقابلتين مسجّلتين</h3><div class="sub">طبيب بيطري مختص بدجاج التسمين، ومربٍّ ذو خبرة، في سوريا</div>
+        <div>الحرارة والتهوية والرطوبة تُضبط معاً</div><div>لا بد من متابعة الغازات</div><div>لا بد من متابعة الماء والعلف</div><div>اليوم: ميزان حرارة وخبرة العامل</div></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-src="مقترح PAT، القسمان 2 و3 · Aviagen 2025، ص 120" data-notes="يعني المربّي بحاجة لنظام بيراقب كل دقيقة، ليل ونهار، وبيفهم القراءة حسب عمر الطيور من دليل التربية، وبيتصرّف مو بس بينبّه، وبيترك القرار الحساس لصاحب المدجنة. هاد FlockGuard.">
+  <div class="body">
+    <div class="kick">ما يحتاجه المربّي</div>
+    <h1>نظام يسهر على المدجنة، والقرار الحساس للمالك</h1>
+    <div class="needs f f2">
+      <div class="need"><span class="n">1</span><div><b>يراقب دائماً</b><span>كل دقيقة، ليلاً ونهاراً: الحرارة والرطوبة والأمونيا والماء</span></div></div>
+      <div class="need"><span class="n">2</span><div><b>يفهم القراءة</b><span>حسب عمر الطيور، من دليل التربية المعتمد</span></div></div>
+      <div class="need"><span class="n">3</span><div><b>يتصرّف</b><span>يحرّك الدفاية والنوافذ، أو يكلّف العامل بمهمة واضحة</span></div></div>
+      <div class="need"><span class="n">4</span><div><b>يسأل المالك</b><span>القرارات الحساسة لا تُنفَّذ إلا بموافقته</span></div></div>
+    </div>
+    <div class="water f f3"><b>والماء أيضاً:</b> «تغيّر مفاجئ في استهلاك الماء إنذار مبكر بمشكلة» (Aviagen 2025، ص 120)</div>
+    <div class="sign f f3"><svg viewBox="0 0 24 24" aria-hidden="true"><defs><mask id="fgm9"><rect width="24" height="24" fill="#fff"/><circle cx="10.35" cy="8.95" r=".5" fill="#000"/><path d="M13.1 12.4c1.05.25 1.75 1.05 1.8 2.15" fill="none" stroke="#000" stroke-width=".75" stroke-linecap="round"/></mask></defs><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><g fill="currentColor" mask="url(#fgm9)"><circle cx="12.4" cy="13.6" r="3.7"/><circle cx="10.9" cy="9.3" r="2.35"/><path d="M8.75 9.05 7.3 9.65l1.45.6Z"/><path d="M10.6 6.95c.1-.75.55-1.2 1.15-1.3-.2.4-.2.8-.05 1.2Z"/></g><path d="M11.4 17.15v1.15M13.4 17.15v1.15" fill="none" stroke="currentColor" stroke-width=".9" stroke-linecap="round"/></svg>FlockGuard</div>
+  </div>
+</section>
+
+<div class="head" id="head"><svg viewBox="0 0 24 24" aria-hidden="true"><defs><mask id="fgm0"><rect width="24" height="24" fill="#fff"/><circle cx="10.35" cy="8.95" r=".5" fill="#000"/><path d="M13.1 12.4c1.05.25 1.75 1.05 1.8 2.15" fill="none" stroke="#000" stroke-width=".75" stroke-linecap="round"/></mask></defs><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><g fill="currentColor" mask="url(#fgm0)"><circle cx="12.4" cy="13.6" r="3.7"/><circle cx="10.9" cy="9.3" r="2.35"/><path d="M8.75 9.05 7.3 9.65l1.45.6Z"/><path d="M10.6 6.95c.1-.75.55-1.2 1.15-1.3-.2.4-.2.8-.05 1.2Z"/></g><path d="M11.4 17.15v1.15M13.4 17.15v1.15" fill="none" stroke="currentColor" stroke-width=".9" stroke-linecap="round"/></svg><b>FlockGuard</b><i></i>المشكلة وإثباتها</div>
+<div class="pg" id="pg"></div>
+<div class="foot" id="foot"></div>
+</div>
+<div id="help">← التالي · → السابق · F ملء الشاشة · N ما تقوله · R إخفاء هذا السطر</div>
+<div id="notes"></div>
+<script>
+{
+const stage = document.getElementById("stage"), slides = [...document.querySelectorAll(".slide")];
+const head = document.getElementById("head"), pg = document.getElementById("pg"), foot = document.getElementById("foot");
+let i = 0;
+function fit() { const s = Math.min(innerWidth / 1920, innerHeight / 1080); stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+function show(n) {
+  i = Math.max(0, Math.min(slides.length - 1, n));
+  slides.forEach((s, k) => s.classList.toggle("on", k === i));
+  const photo = slides[i].classList.contains("photo-page"), narrow = slides[i].querySelector(".photo[style]");
+  const left = photo ? (narrow ? "calc(30% + 90px)" : "calc(47% + 90px)") : "130px";
+  foot.style.left = left; pg.style.left = left; head.style.right = photo ? "110px" : "130px"; foot.style.right = head.style.right;
+  pg.textContent = `${i + 1} / ${slides.length}`;
+  foot.innerHTML = "<b>المصدر:</b> " + (slides[i].dataset.src || "");
+  document.getElementById("notes").textContent = slides[i].dataset.notes || "";
+  try { history.replaceState(null, "", location.search + "#" + (i + 1)); } catch (e) {}
+}
+addEventListener("keydown", e => {
+  if (["ArrowLeft", " ", "PageDown", "Enter"].includes(e.key)) { e.preventDefault(); show(i + 1); }
+  else if (["ArrowRight", "PageUp", "Backspace"].includes(e.key)) { e.preventDefault(); show(i - 1); }
+  else if (e.key === "Home") show(0); else if (e.key === "End") show(slides.length - 1);
+  else if (e.key.toLowerCase() === "f") { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); }
+  else if (e.key.toLowerCase() === "n") document.body.classList.toggle("shownotes");
+  else if (e.key.toLowerCase() === "r") document.body.classList.toggle("rec");
+});
+addEventListener("click", e => { if (e.target.closest("#notes")) return; show(e.clientX < innerWidth / 2 ? i + 1 : i - 1); });
+addEventListener("resize", fit);
+if (/[?&]rec=1/.test(location.search)) document.body.classList.add("rec");
+if (/[?&]notes=1/.test(location.search)) document.body.classList.add("shownotes");
+fit(); show((parseInt(location.hash.slice(1), 10) || 1) - 1);
+}
+</script>
+</body>
+</html>

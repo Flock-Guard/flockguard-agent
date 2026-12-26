@@ -6,16 +6,17 @@
 //
 // The page is built once and then updated in parts, so the 30-second refresh never clears what someone is typing.
 
+import { countAr, NOUN } from "../labels.js";
 import * as api from "../api.js";
-import { esc, num } from "../format.js";
-import { tip, icon, empty } from "../bits.js";
-import { toast, confirmBox, busy } from "../ui.js";
+import { esc, num, farmDay, farmMidnight } from "../format.js";
+import { tip, icon, empty, skeleton } from "../bits.js";
+import { toast, confirmBox, busy, failToast } from "../ui.js";
 import { can } from "../perm.js";
 
 const FUEL = { diesel_l: "لتر مازوت", coal_kg: "كغ فحم", gas_kg: "كغ غاز", wood_kg: "كغ حطب" };
 const KIND_AR = { mortality: "نفوق", night_visit: "زيارة ليلية", fuel: "وقود", electricity: "كهرباء", weight: "عيّنة وزن" };
-const SRC_AR = { owner: "المالك", worker: "العامل", dashboard: "اللوحة", "dashboard:owner": "المالك", "dashboard:worker": "العامل",
-  "telegram:owner": "المالك · تيليجرام", "telegram:worker": "العامل · تيليجرام" };
+const SRC_AR = { owner: "المالك", worker: "العامل", dashboard: "من اللوحة", "dashboard:owner": "المالك", "dashboard:worker": "العامل",
+  "telegram:owner": "المالك · تيليجرام", "telegram:worker": "العامل · تيليجرام", "assistant:owner": "المالك · المساعد" };
 const MIN_G = 20, MAX_G = 6000, MAX_BIRDS = 300;
 
 let flock = null, flockAt = 0, flockErr = "";
@@ -36,7 +37,7 @@ export async function loadFlock(force = false) {
   if (!force && Date.now() - flockAt < 30_000) return flock;
   flockAt = Date.now();
   try { flock = await api.getFlock(); flockErr = ""; }
-  catch (e) { flockErr = e.status === 404 ? "البوابة نسخة أقدم لا تدعم سجل الفوج" : e.message; }
+  catch (e) { flockErr = e.status === 404 ? "نظام المدجنة نسخة أقدم لا تدعم سجل الفوج" : e.message; }
   return flock;
 }
 
@@ -45,11 +46,21 @@ export function render(el, state) {
   if (builtFor !== el || !el.querySelector(".flock-page")) build();
   loadFlock().then(update);
   update();
-  if (location.hash === "#flock/weigh") {          // the «زِن عيّنة» shortcut on the home page
+  // the «سجّل النفوق» / «زِن عيّنة» shortcuts on the home page: open at that form, ready to type
+  const jump = { "#flock/weigh": ["#fkWeigh", "#wIn"], "#flock/deaths": ["#fkDeaths", "#deathForm input[name=value]"] }[location.hash];
+  if (jump) {
     history.replaceState(null, "", "#flock");
-    const card = root.querySelector("#fkWeigh");
-    requestAnimationFrame(() => { card?.scrollIntoView({ block: "start" }); root.querySelector("#wIn")?.focus({ preventScroll: true }); });
+    requestAnimationFrame(() => {
+      root.querySelector(jump[0])?.scrollIntoView({ block: "start" });
+      root.querySelector(jump[1])?.focus({ preventScroll: true });
+    });
   }
+}
+
+/** The sections of this house: from the readings, else the house settings (both kept on the phone offline). */
+function sectionsOf() {
+  const r = Object.keys(st.readings || {});
+  return r.length ? r : (st.house?.sections || []).map(String);
 }
 
 // ---------- the skeleton, once ----------
@@ -57,7 +68,7 @@ function build() {
   builtFor = root;
   const saved = store.load();
   if (saved) { sample = saved.w.filter(w => w >= MIN_G && w <= MAX_G); sampleSection = saved.s || ""; }
-  const secs = Object.keys(st.readings || {});
+  const secs = sectionsOf();
   const mayLog = can(st, "log");
   root.innerHTML = `
     <div class="stack flock-page">
@@ -68,14 +79,14 @@ function build() {
           ${mayLog ? `<form class="big-form" id="deathForm" novalidate>
             <label class="field lg"><span class="field-label">كم طيراً نفق اليوم؟</span>
               <span class="field-input"><input type="number" name="value" min="1" max="20000" step="1" inputmode="numeric" placeholder="العدد" required><span class="unit">طير</span></span></label>
-            ${secs.length > 1 ? sectionChips("dSec", secs, "") : ""}
+            <div id="dSecBox">${secs.length ? sectionChips("dSec", secs, "") : ""}</div>
             <button class="btn primary big-btn" type="submit">سجّل النفوق</button>
           </form>` : `<p class="hint">التسجيل من صلاحية المالك والعامل.</p>`}
           <div id="fkDeathNums"></div>
         </section>
 
         <section class="card" id="fkWeigh">
-          <h2>${icon("scale")}وزن عيّنة ${tip("زِن بعض الطيور من أماكن مختلفة في القسم (30 طيراً أو أكثر أفضل). اكتب وزن كل طير بالغرام واضغط Enter. تُقارن العيّنة بالوزن المستهدف في Aviagen لعمر الفوج.")}</h2>
+          <h2>${icon("scale")}وزن عيّنة ${tip("زِن بعض الطيور من أماكن مختلفة في القسم (30 طيراً أو أكثر أفضل). اكتب وزن كل طير بالغرام واضغط «أضف». تُقارن العيّنة بالوزن المعتاد لهذا العمر.")}</h2>
           <div id="fkWeighBody"></div>
         </section>
       </div>
@@ -97,16 +108,27 @@ function sectionChips(name, secs, chosen) {
 // ---------- updates ----------
 function update() {
   if (!root || !root.querySelector(".flock-page")) return;
+  // the section picker comes as soon as the sections are known (the page may be built before the first reading)
+  const dBox = root.querySelector("#dSecBox");
+  if (dBox && !dBox.children.length && sectionsOf().length) dBox.innerHTML = sectionChips("dSec", sectionsOf(), "");
+  // the weight hint: the usual weight for today's age (the guidance may come after the page was built)
+  const wIn = root.querySelector("#wIn"), usual = st.guidance?.body_weight_g;
+  if (wIn && usual) wIn.placeholder = `مثلاً ${Math.round(usual)}`;
+  const wBox = root.querySelector("#wSecBox");
+  if (wBox && !wBox.children.length && sectionsOf().length) {
+    wBox.innerHTML = sectionChips("wSec", sectionsOf(), sampleSection);
+    wireWeighSections();
+  }
   const stats = root.querySelector("#fkStats");
   if (!flock) {
-    stats.innerHTML = flockErr ? `<div class="card">${empty("task", flockErr)}</div>` : `<div class="skeleton"></div>`;
+    stats.innerHTML = flockErr ? `<div class="card">${empty("task", flockErr)}</div>` : skeleton("card");
     return;
   }
   const m = flock.mortality;
   stats.innerHTML = `<div class="flock-stats">
-      <div><span>عمر الفوج</span><b class="num">${num(flock.age_days, 0)}</b><small>يوم</small></div>
+      <div><span>عمر الفوج</span><b class="num">${num(flock.age_days, 0)}</b><small>${flock.age_days === 1 ? "يوم" : flock.age_days === 2 ? "يومان" : flock.age_days >= 3 && flock.age_days <= 10 ? "أيام" : "يوماً"}</small></div>
       <div><span>الطيور</span><b class="num">${num(flock.birds, 0)}</b><small>في العنبر</small></div>
-      <div><span>نفوق اليوم</span><b class="num">${m.today}</b></div>
+      <div><span>نفوق اليوم</span><b class="num">${num(m.today, 0)}</b><small>طير</small></div>
       <div><span>نفوق الفوج كله</span><b class="num">${m.flock}</b>${m.pct != null ? `<small>${num(m.pct, 2)}% من الطيور</small>` : ""}</div>
     </div>`;
   root.querySelector("#fkDeathNums").innerHTML = !m.last7?.length ? ""
@@ -133,11 +155,20 @@ function wireDeaths() {
   });
 }
 
+// each entry of a form keeps its id until the form is cleared: if one entry was stored and the next one
+// was refused, sending the form again stores the first one only once (the gateway knows the id)
+const sentIds = new WeakMap();
 async function addEntries(list, button, okText, after) {
+  if (button && button.disabled) return;
+  const form = button?.closest("form");
+  if (form && !sentIds.has(form)) sentIds.set(form, new Map());
+  const known = form ? sentIds.get(form) : new Map();
+  const ids = list.map(e => { const k = JSON.stringify(e); if (!known.has(k)) known.set(k, api.newId()); return known.get(k); });
   await busy(button, async () => {
     try {
       let last, queued = false;
-      for (const e of list) { last = await api.addFlockEntry(e); if (last && last.queued) queued = true; }
+      for (const [i, e] of list.entries()) { last = await api.addFlockEntry({ ...e, client_id: ids[i] }); if (last && last.queued) queued = true; }
+      if (form) sentIds.delete(form);
       if (queued) toast(QUEUED, "warn");     // no connection: kept on the phone, sent when it is back
       else {
         if (last && last.summary) flock = last.summary; else await loadFlock(true);
@@ -146,7 +177,7 @@ async function addEntries(list, button, okText, after) {
       after && after();
       update();
     } catch (err) {
-      toast(err.message, "crit");      // keep what was typed so it can be fixed
+      failToast(err);                  // keep what was typed so it can be fixed
     }
   });
 }
@@ -158,16 +189,16 @@ function buildWeigh(secs, mayLog) {
   body.innerHTML = `
     <form class="weigh-form" id="weighForm" novalidate>
       <label class="field lg"><span class="field-label">وزن الطير</span>
-        <span class="field-input"><input id="wIn" type="number" inputmode="numeric" min="${MIN_G}" max="${MAX_G}" step="1" placeholder="مثلاً 420" autocomplete="off"><span class="unit">غرام</span></span></label>
+        <span class="field-input"><input id="wIn" type="number" inputmode="numeric" min="${MIN_G}" max="${MAX_G}" step="1" placeholder="${st.guidance?.body_weight_g ? `مثلاً ${Math.round(st.guidance.body_weight_g)}` : "بالغرام"}" autocomplete="off"><span class="unit">غرام</span></span></label>
       <button class="btn big-btn" type="submit">أضف</button>
     </form>
-    <p class="hint">اكتب الوزن واضغط Enter أو «أضف». يُفرَّغ الحقل للطير التالي.</p>
-    ${secs.length > 1 ? sectionChips("wSec", secs, sampleSection) : ""}
+    <p class="hint">اكتب الوزن واضغط «أضف». يُفرَّغ الحقل للطير التالي.</p>
+    <div id="wSecBox">${secs.length ? sectionChips("wSec", secs, sampleSection) : ""}</div>
     <div class="sample-live" id="wLive" aria-live="polite"></div>
     <ul class="sample-list" id="wList"></ul>
     <div class="sample-actions">
       <button type="button" class="btn primary big-btn" id="wSave">حفظ العيّنة</button>
-      <button type="button" class="btn ghost" id="wClear">مسح الكل</button>
+      <button type="button" class="btn" id="wClear">مسح الكل</button>
     </div>`;
   const form = body.querySelector("#weighForm"), input = body.querySelector("#wIn");
   form.addEventListener("submit", e => {
@@ -182,7 +213,7 @@ function buildWeigh(secs, mayLog) {
     store.save();
     drawSample();
   });
-  body.querySelectorAll("input[name=wSec]").forEach(r => r.addEventListener("change", () => { sampleSection = r.value; store.save(); }));
+  wireWeighSections();
   body.querySelector("#wList").addEventListener("click", e => {
     const b = e.target.closest("[data-rm]");
     if (!b) return;
@@ -197,6 +228,10 @@ function buildWeigh(secs, mayLog) {
   });
   body.querySelector("#wSave").addEventListener("click", e => saveSample(e.currentTarget));
   drawSample();
+}
+
+function wireWeighSections() {
+  root.querySelectorAll("input[name=wSec]").forEach(r => r.addEventListener("change", () => { sampleSection = r.value; store.save(); }));
 }
 
 export function sampleStats(ws) {
@@ -234,11 +269,11 @@ async function saveSample(btn) {
       if (res && res.queued) toast(QUEUED, "warn");
       else {
         if (res && res.summary) flock = res.summary; else await loadFlock(true);
-        toast(`حُفظت العيّنة: ${n} طير`, "ok");
+        toast(`حُفظت العيّنة: ${countAr(n, NOUN.bird)}`, "ok");
       }
       sample = []; store.save();
       update();
-    } catch (err) { toast(err.message, "crit"); }
+    } catch (err) { failToast(err); }   // the weights stay on the phone
   });
   drawSample();
 }
@@ -248,10 +283,10 @@ export function weightVerdict(w) {
   if (!w) return null;
   const lines = [];
   let tone = "ok";
-  if (w.target_g == null || w.diff_pct == null) lines.push("لا يوجد وزن مستهدف لهذا العمر في الدليل.");
-  else if (w.diff_pct < -5) { tone = "warn"; lines.push(`الوزن أقل من المستهدف بـ ${num(Math.abs(w.diff_pct), 0)}%. تأكّد من العلف والماء وحرارة العنبر.`); }
-  else if (w.diff_pct > 5) lines.push(`الوزن أعلى من المستهدف بـ ${num(w.diff_pct, 0)}%.`);
-  else lines.push(`الوزن قريب من المستهدف لعمر ${num(w.age_days, 0)} يوم.`);
+  if (w.target_g == null || w.diff_pct == null) lines.push("لا يوجد وزن معتاد لهذا العمر في الدليل.");
+  else if (w.diff_pct < -5) { tone = "warn"; lines.push(`الوزن أقل من المعتاد لهذا العمر بـ ${num(Math.abs(w.diff_pct), 0)}%. تأكّد من العلف والماء وحرارة العنبر.`); }
+  else if (w.diff_pct > 5) lines.push(`الوزن أعلى من المعتاد لهذا العمر بـ ${num(w.diff_pct, 0)}%.`);
+  else lines.push(`الوزن قريب من المعتاد لعمر ${countAr(w.age_days, NOUN.day)}.`);
   if (w.uniformity_pct != null) {
     if (w.uniformity_pct < 70) { tone = "warn"; lines.push(`التجانس ضعيف (${num(w.uniformity_pct, 0)}%): الطيور مختلفة الأحجام. تأكّد أن كل الطيور تصل إلى المعالف والمناهل.`); }
     else if (w.uniformity_pct < 80) lines.push(`التجانس مقبول (${num(w.uniformity_pct, 0)}%).`);
@@ -267,23 +302,23 @@ function latestCard() {
   box.hidden = false;
   const L = w.latest;
   if (!L) {
-    box.innerHTML = `<h2>${icon("scale")}الوزن مقارنة بالمستهدف</h2>${empty("check", "لا توجد عيّنة وزن بعد", "زِن عيّنة من الطيور مرة في الأسبوع على الأقل")}`;
+    box.innerHTML = `<h2>${icon("scale")}الوزن مقارنة بالمعتاد</h2>${empty("info", "لا توجد عيّنة وزن بعد", "زِن عيّنة من الطيور مرة في الأسبوع على الأقل")}`;
     destroyChart();
     return;
   }
   const v = weightVerdict(L);
   box.innerHTML = `
-    <header class="card-head-row"><h2>${icon("scale")}الوزن مقارنة بالمستهدف</h2>
-      <span class="muted small">آخر عيّنة ${esc(L.day)}${L.section ? ` · القسم ${esc(L.section)}` : ""} · ${L.n} طير</span></header>
+    <header class="card-head-row"><h2>${icon("scale")}الوزن مقارنة بالمعتاد</h2>
+      <span class="muted small">آخر عيّنة ${esc(L.day)}${L.section ? ` · القسم ${esc(L.section)}` : ""} · ${countAr(L.n, NOUN.bird)}</span></header>
     <div class="verdict tone-${v.tone}">${esc(v.text)}</div>
     <div class="flock-stats">
       <div><span>متوسط العيّنة</span><b class="num">${num(L.mean_g, 0)}</b><small>غرام${L.min_g != null && L.max_g != null ? ` · من ${num(L.min_g, 0)} إلى ${num(L.max_g, 0)}` : ""}</small></div>
-      <div><span>المستهدف لعمر ${num(L.age_days, 0)} يوم</span><b class="num">${L.target_g != null ? num(L.target_g, 0) : "—"}</b><small>غرام · Aviagen</small></div>
+      <div title="${esc(w.source || "")}"><span>الوزن المعتاد لعمر ${countAr(L.age_days, NOUN.day)}</span><b class="num">${L.target_g != null ? num(L.target_g, 0) : "—"}</b><small>غرام</small></div>
       <div><span>الفرق</span><b class="num">${L.diff_pct != null ? `${L.diff_pct > 0 ? "+" : L.diff_pct < 0 ? "−" : ""}${num(Math.abs(L.diff_pct), 1)}%` : "—"}</b></div>
       <div><span>التجانس</span><b class="num">${L.uniformity_pct != null ? num(L.uniformity_pct, 0) + "%" : "—"}</b><small>معامل الاختلاف ${num(L.cv_pct, 1)}%</small></div>
     </div>
     ${(w.history || []).length > 1 ? `<div class="weight-chart"><canvas id="wChart" aria-label="متوسط الوزن والمستهدف"></canvas></div>
-      <ul class="legend"><li><span class="sw line"></span>متوسط العيّنات</li><li><span class="sw dash" style="--c:#8a8f88"></span>المستهدف حسب Aviagen</li></ul>` : ""}`;
+      <ul class="legend"><li><span class="sw line"></span>متوسط العيّنات</li><li title="${esc(w.source || "")}"><span class="sw dash" style="--c:#8a8f88"></span>الوزن المعتاد لهذا العمر</li></ul>` : ""}`;
   drawChart(w.history || []);
 }
 
@@ -299,7 +334,7 @@ function drawChart(hist) {
       labels: hist.map(h => h.day.slice(5)),
       datasets: [
         { label: "المتوسط", data: hist.map(h => h.mean_g), borderColor: "#0f7c86", backgroundColor: "#0f7c86", tension: .25, pointRadius: 3 },
-        { label: "المستهدف", data: hist.map(h => h.target_g), borderColor: "#8a8f88", borderDash: [5, 4], pointRadius: 0, tension: .25 },
+        { label: "المعتاد لهذا العمر", data: hist.map(h => h.target_g), borderColor: "#8a8f88", borderDash: [5, 4], pointRadius: 0, tension: .25 },
       ],
     },
     options: { responsive: true, maintainAspectRatio: false, animation: false,
@@ -343,8 +378,8 @@ function paintMore() {
       <h2>${icon("task")}آخر القيود</h2>
       ${recent.length ? `<ul class="flock-entries">${recent.map(e => `
         <li><span><span><b>${KIND_AR[e.kind] || esc(e.kind)}${e.kind === "night_visit" ? "" : ` ${entryValue(e)}`}</b>${e.section ? ` · القسم ${esc(e.section)}` : ""}${String(e.flock || "").startsWith("past") || (e.note || "").includes("ذاكرة") ? " · فوج سابق" : ""}</span>
-          <small class="muted">${esc(e.day)} · ${SRC_AR[e.source] || esc(e.source)}</small></span>
-          ${owner ? `<button type="button" class="icon-btn" data-del="${e.id}" aria-label="حذف القيد" title="حذف القيد">×</button>` : ""}</li>`).join("")}</ul>`
+          <small class="muted">${esc(e.day ? `${e.day.slice(8, 10)}/${e.day.slice(5, 7)}` : "")} · ${SRC_AR[e.source] || esc(e.source)}</small></span>
+          ${owner ? `<button type="button" class="icon-btn" data-del="${e.id}" data-what="${esc(entryName(e))}" aria-label="حذف ${esc(entryName(e))}" title="حذف القيد">×</button>` : ""}</li>`).join("")}</ul>`
         : empty("task", "لا توجد قيود لهذا الفوج بعد", "النفوق اليومي أهم رقم: ابدأ به")}
     </section></div>`;
   if (html === moreHtml && box.innerHTML) return;
@@ -355,6 +390,18 @@ function paintMore() {
   box.innerHTML = html;
   box.querySelectorAll("details").forEach((d, i) => { if (open[i]) d.open = true; });
   wireMore(box);
+}
+
+/** «نفوق 3 طيور، القسم 2» for the delete question. */
+function entryName(e) {
+  const n = Number(e.value);
+  const what = e.kind === "mortality" ? `نفوق ${num(n, 0)} ${n === 1 ? "طير" : n === 2 ? "طيرين" : n <= 10 ? "طيور" : "طيراً"}`
+    : e.kind === "night_visit" ? "زيارة ليلية" : `${KIND_AR[e.kind] || e.kind} ${entryValue(e)}`;
+  // the day in words when it's recent, so the date never breaks the Arabic sentence
+  const today = farmDay();
+  const yest = farmDay(farmMidnight(undefined, -1));
+  const day = e.day === today ? "اليوم" : e.day === yest ? "أمس" : e.day ? `يوم \u2066${e.day.slice(8, 10)}/${e.day.slice(5, 7)}/${e.day.slice(0, 4)}\u2069` : "";
+  return [what, e.section ? `القسم ${e.section}` : "", day].filter(Boolean).join("، ");
 }
 
 function entryValue(e) {
@@ -386,10 +433,10 @@ function wireMore(box) {
     addEntries(list, pf.querySelector("button"), "حُفظت أرقام الفوج السابق", () => pf.reset());
   });
   box.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
-    const ok = await confirmBox({ title: "حذف القيد؟", text: "يبقى القيد محفوظاً في السجل، لكنه لا يُحتسب في الأرقام.", ok: "احذف", danger: true });
+    const ok = await confirmBox({ title: `حذف ${b.dataset.what}؟`, text: "يبقى القيد محفوظاً في السجل، لكنه لا يُحتسب في الأرقام.", ok: "احذف", danger: true });
     if (!ok) return;
-    try { flock = (await api.deleteFlockEntry(Number(b.dataset.del))).summary; toast("حُذف القيد", "ok"); }
-    catch (err) { toast(err.message, "crit"); }
+    try { flock = (await api.deleteFlockEntry(Number(b.dataset.del))).summary; toast(`حُذف: ${b.dataset.what}`, "ok"); }
+    catch (err) { failToast(err, "ما انحذف. جرّب مرة ثانية"); }
     moreHtml = "";
     update();
   }));

@@ -130,13 +130,13 @@ def main(CFG_=None):
     n = node(); n.on_control({"scenario": "draft"}); set_all(n, heater=3, curtain=5); run(n, 120); j = judge(n)
     check(all(t >= TGT - 1.5 for _, t, *_ in j), "stoves at 3 and windows at 5 %: the house holds the target band", show(j))
 
-    print("heat (31 °C, RH 40 %)")
+    print("heat (33 °C, RH 40 %)")
     # summer: no stove lit, so the heat comes only from outside and the birds; it takes ~3 h, not 90 min
     n = node(); n.on_control({"scenario": "heat"}); run(n, 180, esp32=False); j = judge(n)
     check(all(l in ("hot", "critical", "warm") for l, *_ in j), "left alone 3 h (no stove in summer), every section turns hot", show(j))
     n = node(); n.on_control({"scenario": "heat"}); set_all(n, heater=0, curtain=100); run(n, 90); j_open = judge(n)
-    check(all(t <= 31.0 + 1.5 and nh < 10 for _, t, _, nh in j_open),
-          "stoves off and windows wide open: the house stays near the outside air (31 °C), the air stays clean", show(j_open))
+    check(all(t <= 33.0 + 1.5 and nh < 10 for _, t, _, nh in j_open),
+          "stoves off and windows wide open: the house stays near the outside air (33 °C), the air stays clean", show(j_open))
     n2 = node(); n2.on_control({"scenario": "heat"}); set_all(n2, heater=0, curtain=100)
     for _ in range(10):                      # mist cycles of 120 s, like the agent would send them
         set_all(n2, mist=120); run(n2, 3)

@@ -84,10 +84,14 @@ class Toolbox:
     def __init__(self, db: DB, runner: ActionRunner, weather, notifier, age_provider, sections: list[str],
                  target_provider=lambda: None, birds: int = 350, tank_capacity_l: float = 20.0,
                  tank_low_fraction: float = 0.25, latest_provider=None, tank_map: dict | None = None,
-                 house: list | None = None, telegram: bool = True, flock_log_provider=None):
+                 house: list | None = None, telegram: bool = True, flock_log_provider=None, vision=None,
+                 flock_add=None):
         self.db, self.runner, self.weather, self.notifier = db, runner, weather, notifier
         self.age = age_provider
         self.flock_log = flock_log_provider       # () -> flock_log.summary(gw), what people entered
+        self.flock_add = flock_add                # (**kw) -> flock_log.add(gw, ...), the chat's log_flock_entry
+        self.goal_source = "owner"                # who sent the running goal (set by Agent.run)
+        self._logged: set = set()                 # entries written in this run (one entry per thing said)
         self.target = target_provider
         self.birds = birds
         self.tank_capacity_l, self.tank_low_fraction = tank_capacity_l, tank_low_fraction
@@ -98,6 +102,7 @@ class Toolbox:
         self.tank_map = tank_map or {}      # {tank section: [sections it feeds]}
         self.house = house or []            # facts about this house for the agent
         self.telegram = telegram            # False: approvals and alerts only on the dashboard
+        self.vision = vision                # vision.FlockView: the top-view camera (camera branch), or None
 
     def retune_tank(self) -> None:
         """The owner changed the tank size: recompute the noise band and the refill size."""
@@ -133,8 +138,11 @@ class Toolbox:
               "and the water expected for the flock age from Aviagen: water_vs_expected_low < -0.10 is a drop).",
               {"section": sec, "hours": {"type": "number"}}, ("section", "hours")),
             S("get_guidance", "Poultry Reference Knowledge Base (Aviagen): targets and limits for the current flock "
-              "age (target temperature, NH3/CO2 limits, RH range for the age, misting limit), the chick arrival "
-              "checklist (new_flock_checklist) and what to check when water intake drops (water_drop_checks), and what the birds' behaviour means (chick_behaviour).", {}),
+              "age (target temperature, NH3/CO2 limits, RH range for the age, misting limit, the Aviagen body "
+              "weight and feed for the age), the chick arrival "
+              "checklist (new_flock_checklist) and what to check when water intake drops (water_drop_checks), and what the birds' behaviour means (chick_behaviour). "
+              "Pass age to read the handbook values for another age (0..56 days), e.g. the expected weight at day 35.",
+              {"age": {"type": "integer", "description": "optional, 0..56; default the flock's age now"}}),
             S("get_weather_forecast", "Open-Meteo API: hourly outside temperature, humidity, wind and rain.",
               {"hours": {"type": "integer", "description": "1..72 (3 days)"}}, ("hours",)),
             S("propose_action", "ESP32 Actuator Control / messages. The rules engine classifies the action: "
@@ -162,6 +170,24 @@ class Toolbox:
               "the latest entries, and the latest weight sample (average, uniformity, the Aviagen weight for the age). "
               "Use it for any question about mortality (نفوق), weight (الوزن) or the flock's numbers; "
               "the sensors cannot count dead birds or weigh them.", {}),
+            *([S("get_flock_view", "Top-view camera (one per section, over the stove; it sees only part of the "
+                 "section): how close the chicks under it stand (huddled = a sign of cold, even, few = they are "
+                 "elsewhere, unknown), how many it sees against an even spread (a description only, not a sign), and "
+                 "any bird that hasn't moved for a long time (still). It cannot see heat (that shows at the walls). "
+                 "Evidence only: compare it with get_readings and get_guidance.",
+                 {"section": sec})] if self.vision is not None and self.vision.enabled else []),
+            S("log_flock_entry", "Flock log: write what the OWNER just told you in this goal: dead birds he counted "
+              "(kind mortality, count, section) or a weight sample (kind weight, each bird's weight in grams). "
+              "Only numbers the owner gave in this goal, never from readings, the camera or your own estimate; "
+              "one call per thing said. It is checked like the dashboard and Telegram entries; an error comes "
+              "back in Arabic for you to pass on.",
+              {"kind": {"type": "string", "enum": ["mortality", "weight"]},
+               "count": {"type": "integer", "description": "mortality: dead birds"},
+               "weights_g": {"type": "array", "items": {"type": "number"},
+                             "description": "weight: each weighed bird in grams"},
+               "section": sec,
+               "day": {"type": "string", "description": "YYYY-MM-DD if not today (e.g. yesterday)"}},
+              ("kind",)),
             S("send_alert", ("Telegram Bot API: send an alert message to the owner" if self.telegram else
                              "Alert to the owner (shown in the dashboard; Telegram is off here)")
               + " (write it in simple Arabic).",
@@ -306,7 +332,18 @@ class Toolbox:
         out["tank_low"] = out["tank_fraction"] is not None and out["tank_fraction"] < self.tank_low_fraction
         return out
 
-    def t_get_guidance(self) -> dict:
+    def t_get_guidance(self, age: int | None = None) -> dict:
+        if age is not None:
+            try:
+                age = int(age)
+            except (TypeError, ValueError):
+                return {"error": "age must be a whole number of days"}
+            if not 0 <= age <= 56:
+                return {"error": "the handbook values cover days 0..56 only"}
+            g = ref.guidance(age, None)     # another age: the handbook's values, no owner override
+            g["note"] = (f"handbook values for day {age}; the flock is {self.age():.0f} days old now. "
+                         "Not a prediction for this flock: compare with its own weight samples (get_flock_log).")
+            return strip_pages(g)
         g = ref.guidance(self.age(), self.target())
         if self.house:
             g["house"] = self.house
@@ -324,6 +361,74 @@ class Toolbox:
                 "entries": [e for e in s.get("entries", []) if e.get("kind") == "mortality"][:20],
                 "weight": _weight_for_agent((s.get("weights") or {})),
                 "note": "entries are the people's own counts; 'today' is today's date on the gateway"}
+
+    def t_log_flock_entry(self, kind: str, count: int | None = None, weights_g: list | None = None,
+                          section: str | None = None, day: str | None = None) -> dict:
+        if self.flock_add is None:
+            return {"error": "no flock log on this gateway"}
+        if self.goal_source not in ("owner", "telegram"):
+            return {"error": "only numbers a person gave in the goal are logged; this goal came from "
+                             f"{self.goal_source}"}
+        if kind == "mortality":
+            if count is None:
+                return {"error": "count is required for mortality"}
+            kw = {"value": count}
+        elif kind == "weight":
+            if not weights_g:
+                return {"error": "weights_g is required for a weight sample"}
+            kw = {"value": 0, "weights": list(weights_g)}
+        else:
+            return {"error": "kind must be mortality or weight"}
+        key = (kind, str(section or ""), str(day or ""), json.dumps(kw, sort_keys=True))
+        if key in self._logged:
+            return {"status": "already_logged", "note": "this entry was already written in this run"}
+        from .flock_log import FlockLogError
+        try:
+            out = self.flock_add(kind=kind, source="assistant:owner", section=section, day=day,
+                                 note="من المحادثة مع المساعد", **kw)
+        except FlockLogError as e:
+            return {"error": str(e), "error_ar": str(e)}
+        self._logged.add(key)
+        return {"status": "logged", "id": out.get("id"),
+                "mortality_today": ((out.get("summary") or {}).get("mortality") or {}).get("today"),
+                "note": "written to the flock log (source: owner via the assistant); the dashboard shows it"}
+
+    def t_get_flock_view(self, section: str | None = None) -> dict:
+        if self.vision is None or not self.vision.enabled:
+            return {"error": "this house has no camera"}
+        secs = [section] if section else self.sections
+        out = {}
+        for s in secs:
+            if s not in self.sections:
+                return {"error": f"unknown section {s}"}
+            r = self.vision.reading(s)
+            if not r["frames"]:
+                out[s] = {"camera": "no frames from this section's camera"}
+                continue
+            v = r["view"]
+            out[s] = {
+                "stale": r["stale"],
+                "camera_sees": f"{v['area_m2']} m2 = {round(v['share'] * 100)} % of the section"
+                               + (", the stove is in view" if v["stove_in_view"] else ", the stove is not in view"),
+                "birds_seen": r["seen"], "birds_if_spread_evenly": r["expected_if_even"], "ratio": r["ratio"],
+                "neighbour_m": r["nn_m"], "layout": r["layout"], "confirmed_by_3_frames": r["confirmed"],
+                "sign": r["sign"],
+                "still_birds": [{"still_min": x["still_min"],
+                                 "from_stove_m": (round(((x["x"] - v_s[0]) ** 2 + (x["y"] - v_s[1]) ** 2) ** 0.5, 1)
+                                                  if (v_s := (self.vision.latest(s) or {}).get("stove")) else None)}
+                                for x in r["still"]],
+                "still_unsure": r["still_unsure"],
+            }
+        out["how_to_use"] = ("Camera signs are evidence, never a diagnosis, and never on their own a reason to move "
+                             "equipment: the rules check every command against the sensors. If the chicks show cold "
+                             "but the sensor reads the target, the air at bird level may be colder (draft, wet litter) "
+                             "or the sensor may read high: send ONE worker task to check, and act on equipment only as "
+                             "the readings allow. A still bird already gets a worker task from the gateway: never "
+                             "call it dead or sick. Tell the owner about the camera only when it shows a confirmed "
+                             "sign (sign set and confirmed_by_3_frames) or a still bird: how many birds happen to be "
+                             "near the stove is no sign (comfortable chicks gather too, Handbook p. 33), so don't "
+                             "call that crowding.")
+        return out
 
     def t_get_weather_forecast(self, hours: int = 12) -> dict:
         try:
@@ -360,7 +465,8 @@ class Toolbox:
                         "recent_goals are earlier requests, already answered: do not answer them again"}
 
     def t_send_alert(self, message: str) -> dict:
-        self.notifier.send("🤖 **تنبيه من الوكيل**\n\n" + message, to="owner")
+        if self.notifier.send("🤖 **تنبيه من الوكيل**\n\n" + message, to="owner") is False:
+            return {"status": "not_sent", "note": "Telegram could not be reached: the owner did not get this alert"}
         return {"status": "sent"}
 
     def t_write_report(self, title: str, body: str) -> dict:

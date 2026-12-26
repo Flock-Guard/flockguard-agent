@@ -20,6 +20,10 @@ async function start() {
 $("loginForm").addEventListener("submit", async e => {
   e.preventDefault();
   showErr($("loginErr"), "");
+  // Arabic messages, whatever the browser's language (no native «Please fill out this field.»)
+  if (!$("username").value.trim()) { showErr($("loginErr"), "اكتب اسم الدخول"); return $("username").focus(); }
+  if (!$("password").value) { showErr($("loginErr"), "اكتب كلمة السر"); return $("password").focus(); }
+  if ($("loginBtn").disabled) return;
   $("loginBtn").disabled = true;
   $("loginBtn").textContent = "جارٍ الدخول…";
   try {
@@ -27,7 +31,7 @@ $("loginForm").addEventListener("submit", async e => {
     forgetOthers(me);
     if (me.must_change) {
       $("loginForm").hidden = true; $("pwForm").hidden = false;
-      $("pwOld").value = $("password").value; $("pwNew").focus();
+      $("pwOld").value = $("password").value; $("pwUser").value = $("username").value; $("pwNew").focus();
       return;
     }
     next();
@@ -43,13 +47,17 @@ $("pwForm").addEventListener("submit", async e => {
   e.preventDefault();
   showErr($("pwErr"), "");
   if ($("pwNew").value !== $("pwNew2").value) return showErr($("pwErr"), "كلمتا السر غير متطابقتين");
+  if ($("pwNew").value.length < 8) return showErr($("pwErr"), "كلمة السر 8 أحرف على الأقل");
   if ($("pwNew").value === $("pwOld").value) return showErr($("pwErr"), "اختر كلمة سر مختلفة عن المؤقتة");
+  const btn = e.target.querySelector("[type=submit]");
+  if (btn.disabled) return;
+  btn.disabled = true;               // one tap, one request
   try {
     await call("POST", "/api/me/password", { old: $("pwOld").value, new: $("pwNew").value });
     next();
   } catch (err) {
     showErr($("pwErr"), err.message);
-  }
+  } finally { btn.disabled = false; }
 });
 
 start();

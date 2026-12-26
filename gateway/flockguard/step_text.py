@@ -81,7 +81,7 @@ def found_ar(tool: str, args: dict, result) -> str:
                 s += " · البيانات قليلة، فلا حكم على الماء بعد"
             return s
         if tool == "get_guidance":
-            s = f"عمر الفوج {result.get('age_days')} يوماً: الهدف {_n(result.get('target_temp_c'))}° حسب Aviagen"
+            s = f"عمر الفوج {_n(result.get('age_days'), 0)} يوماً: الهدف {_n(result.get('target_temp_c'))}° حسب Aviagen"
             lv = result.get("levels_c") or {}
             if lv:
                 s += f" (طبيعي {_n(lv.get('cold_below'))}–{_n(lv.get('warm_above'))}°)"
@@ -92,7 +92,7 @@ def found_ar(tool: str, args: dict, result) -> str:
             if not hs:
                 return "لا توجد توقعات"
             ts = [h["temp"] for h in hs]
-            srcs = {str(h.get("source") or "") for h in hs}       # the first hour is the house itself, the rest the forecast
+            srcs = {str(h.get("source") or "").lower() for h in hs}       # the first hour is the house itself, the rest the forecast
             src = next((x for x in srcs if "open-meteo" in x), next(iter(srcs - {"house now"}), "") or "")
             src = "Open-Meteo (حقيقي)" if "open-meteo" in src else ("طقس المحاكاة" if src else "")
             return f"{len(hs)} ساعة قادمة: من {_n(min(ts))}° إلى {_n(max(ts))}°" + (f" · المصدر {src}" if src else "")
@@ -110,11 +110,33 @@ def found_ar(tool: str, args: dict, result) -> str:
             m = result.get("mortality") or {}
             return (f"سجل الفوج: نفوق اليوم {_n(m.get('today'), 0)}، والفوج كله {_n(m.get('flock'), 0)}"
                     + (f" ({_n(m.get('pct'))}%)" if m.get("pct") is not None else ""))
+        if tool == "get_flock_view":
+            if result.get("error"):
+                return "لا توجد كاميرا"
+            LAY = {"huddled": "متلاصقة", "few": "قليلة تحت الكاميرا", "even": "منتشرة بشكل طبيعي", "unknown": "لا يمكن الحكم"}
+            SIGN = {"cold": " (علامة برد)"}
+            parts = []
+            for sec, r in result.items():
+                if not isinstance(r, dict) or "layout" not in r:
+                    continue
+                t = f"القسم {sec}: {LAY.get(r['layout'], r['layout'])}{SIGN.get(r.get('sign'), '')}"
+                if r.get("still_birds"):
+                    t += f"، {len(r['still_birds'])} طير لم يتحرّك"
+                parts.append(t)
+            return "الكاميرا: " + (" · ".join(parts) if parts else "لا صور بعد")
         if tool == "send_alert":
+            if isinstance(result, dict) and result.get("status") == "not_sent":
+                return "لم يصل التنبيه: تيليجرام لا يستجيب"
             return "أرسل للمالك: " + str(args.get("message") or "")[:160]
         if tool == "write_report":
             return "كتب تقريراً: " + str(args.get("title") or "")[:120]
         if tool == "propose_action":
+            if result.get("status") == "done":         # only a device can confirm; a task or a target has none
+                dev = (args or {}).get("device")
+                if dev in ("worker_task", "isolate_section"):
+                    return "أُرسلت مهمة للعامل"
+                if dev in ("set_target_temp", "notify_vet"):
+                    return "نُفّذ"
             return STATUS_AR.get(result.get("status"), str(result.get("status") or ""))
     except Exception:          # an explanation must never break the agent
         return ""

@@ -23,15 +23,35 @@ export function toast(text, tone = "ok") {
   setTimeout(() => { t.classList.remove("in"); setTimeout(() => t.remove(), 300); }, tone === "crit" ? 6000 : 3200);
 }
 
+/** A failed save in plain words: «ما انحفظ. جرّب مرة ثانية» plus the gateway's own Arabic reason
+ *  when it sent one (422 «الوزن …», 409 «لم تعد مفتوحة», 403 «من صلاحية المالك»). */
+export function errorText(err, lead = "ما انحفظ. جرّب مرة ثانية") {
+  if (!err) return lead;
+  if (err.status === 0) return `${lead}. لا اتصال بالمدجنة الآن.`;
+  const why = err.detail || (/[\u0600-\u06FF]/.test(err.message || "") ? err.message : "");
+  return why ? `${lead}. ${why}` : lead;
+}
+
+/** Red toast for a failed save; what was typed stays where it is. */
+export function failToast(err, lead) {
+  toast(errorText(err, lead), "crit");
+}
+
 function dialog(html, onReady) {
   return new Promise(resolve => {
     const prev = document.activeElement;
     const back = document.createElement("div");
     back.className = "modal-back";
-    back.innerHTML = `<div class="modal card" role="dialog" aria-modal="true">${html}</div>`;
+    const id = "dlg" + Math.random().toString(36).slice(2, 8);
+    back.innerHTML = `<div class="modal card" role="dialog" aria-modal="true" aria-labelledby="${id}">${html}</div>`;
+    back.querySelector("h2")?.setAttribute("id", id);
     document.body.appendChild(back);
+    // the page behind can't be reached with Tab or a screen reader while the dialog is open
+    const behind = [...document.body.children].filter(e => e !== back && !e.inert);
+    behind.forEach(e => { e.inert = true; });
     const close = v => {
       back.classList.remove("in");
+      behind.forEach(e => { e.inert = false; });
       document.removeEventListener("keydown", onKey);
       setTimeout(() => back.remove(), 180);
       if (prev && prev.focus) prev.focus();
@@ -47,14 +67,33 @@ function dialog(html, onReady) {
 }
 
 /** Ask before something that can't be undone easily. Resolves true / false. */
-export function confirmBox({ title, text, ok = "تأكيد", danger = false }) {
+export function confirmBox({ title, text, ok = "تأكيد", cancel = "إلغاء", danger = false }) {
   return dialog(`
     <h2>${esc(title)}</h2>
     ${text ? `<p class="modal-text">${esc(text)}</p>` : ""}
     <div class="modal-actions">
       <button class="btn ${danger ? "danger-solid" : "primary"}" type="button" data-close="yes">${esc(ok)}</button>
-      <button class="btn" type="button" data-close="no">إلغاء</button>
+      <button class="btn" type="button" data-close="no">${esc(cancel)}</button>
     </div>`, back => back.querySelector('[data-close="yes"]').focus());
+}
+
+/** Ask for one short text (a reason). Resolves the text ("" allowed when optional) or null on cancel. */
+export function promptBox({ title, text, label, ok = "تأكيد", danger = false, optional = true, max = 200 }) {
+  return dialog(`
+    <h2>${esc(title)}</h2>
+    ${text ? `<p class="modal-text">${esc(text)}</p>` : ""}
+    <label class="modal-field">${esc(label)}<textarea rows="2" maxlength="${max}" data-prompt></textarea></label>
+    <div class="modal-actions">
+      <button class="btn ${danger ? "danger-solid" : "primary"}" type="button" data-close="yes">${esc(ok)}</button>
+      <button class="btn" type="button" data-close="no">إلغاء</button>
+    </div>`, back => {
+      const ta = back.querySelector("[data-prompt]");
+      ta.focus();
+      back.querySelector('[data-close="yes"]').addEventListener("click", () => { back.dataset.value = ta.value.trim(); }, { capture: true });
+      if (!optional) ta.addEventListener("input", () => { back.querySelector('[data-close="yes"]').disabled = !ta.value.trim(); });
+      if (!optional) back.querySelector('[data-close="yes"]').disabled = true;
+      promptBox.last = back;
+    }).then(yes => yes ? (promptBox.last?.dataset.value ?? "") : null);
 }
 
 /** Show a new temporary password once, with a copy button and a ready message to send. */

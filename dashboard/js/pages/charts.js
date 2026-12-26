@@ -11,7 +11,9 @@
 import { serverNow } from "../api.js";
 import { clock, esc, num } from "../format.js";
 
-let HOURS = [1, 6, 24].includes(+localStorage.getItem("fg.chartHours")) ? +localStorage.getItem("fg.chartHours") : 24;
+// storage can be blocked (private mode, cookies off): then the choices just aren't remembered
+const ls = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* not kept */ } } };
+let HOURS = [1, 6, 24].includes(+ls.get("fg.chartHours")) ? +ls.get("fg.chartHours") : 24;
 const RANGE_LABEL = { 1: "آخر ساعة", 6: "آخر 6 ساعات", 24: "آخر 24 ساعة" };
 const MAX_POINTS = 720;   // one point every 2 min over 24 h is plenty for a phone screen
 const GAP_S = 180;        // no reading for longer than this (a silent node) leaves a gap in the line
@@ -62,7 +64,7 @@ const secColor = (ids, id) => SECTION_COLORS[ids.indexOf(id) % SECTION_COLORS.le
 let root = null;
 let section = null;
 let lastState = null;
-let view = localStorage.getItem("fg.chartView") || "all";   // "all" | "one"
+let view = ls.get("fg.chartView") || "all";   // "all" | "one"
 let focus = null;            // a section picked on a card: the other lines fade
 const hiddenSecs = new Set(); // sections switched off in the legend
 const small = {};            // metric -> Chart, for the all-measurements grid
@@ -128,14 +130,14 @@ export function mount(el) {
     const b = e.target.closest("[data-view]");
     if (!b) return;
     view = b.dataset.view;
-    localStorage.setItem("fg.chartView", view);
+    ls.set("fg.chartView", view);
     redraw();
   });
   root.querySelector("#chRange").addEventListener("click", e => {
     const b = e.target.closest("[data-hours]");
     if (!b) return;
     HOURS = +b.dataset.hours;
-    localStorage.setItem("fg.chartHours", HOURS);
+    ls.set("fg.chartHours", HOURS);
     redraw();
   });
   root.querySelector("#chSecLegend").addEventListener("click", e => {
@@ -158,7 +160,7 @@ export function mount(el) {
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
   Chart.defaults.color = COLORS.tick;
   registerMode();
-  for (const k of Object.keys(METRICS)) small[k] = makeSmall(k);
+  for (const k of Object.keys(METRICS)) { small[k]?.destroy(); small[k] = makeSmall(k); }   // a re-mount frees the old charts
 
 }
 
@@ -270,7 +272,7 @@ function redrawAll(state) {
     ? "كل حساسات القسم معاً. اختر قسماً آخر من الأعلى، أو اضغط على بطاقته."
     : focus
       ? `القسم ${focus} في الواجهة. اضغط على بطاقته مرة أخرى لإظهار كل الأقسام.`
-      : "مرّر المؤشر على أي رسم لترى قيم كل الأقسام في الوقت نفسه. اضغط على اسم قسم لإخفائه أو إظهاره.";
+      : (matchMedia("(hover: hover)").matches ? "مرّر المؤشر على" : "المس") + " أي رسم لترى قيم كل الأقسام في الوقت نفسه. اضغط على اسم قسم لإخفائه أو إظهاره.";
 
   root.querySelector("#chSecLegend").innerHTML = ids.map(id => `
     <li><button type="button" class="sec-key ${hiddenSecs.has(id) ? "off" : ""}" data-sec="${esc(id)}" aria-pressed="${!hiddenSecs.has(id)}">

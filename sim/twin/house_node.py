@@ -55,6 +55,7 @@ import numpy as np
 import paho.mqtt.client as mqtt
 
 from chicks import Flock
+from camera import make_cameras
 from house import House, RH_HARD_MAX
 from physics import sat_vapour, target_temp
 from sensors import SensorSet
@@ -71,7 +72,7 @@ SCENARIOS = {
     "humid": ({"temp_c": 24.0, "rh": 97.0, "wind_ms": 0.8}, False),     # a humid warm day: heating can't dry it
     "wet_spot": ({}, True),
     "draft": ({"temp_c": 8.0, "rh": 70.0, "wind_ms": 9.0, "wind_from": "north"}, False),
-    "heat": ({"temp_c": 31.0, "rh": 40.0, "wind_ms": 1.5}, False),
+    "heat": ({"temp_c": 33.0, "rh": 40.0, "wind_ms": 1.5}, False),
 }
 # The season each scenario happens in (None = keeps the current one). Summer: no stoves; winter:
 # no misting (house.py House.SEASON_OFF).
@@ -105,6 +106,8 @@ class HouseNode:
         wx = float(self.cfg["litter"]["wet_spot_xy"][0])          # the leaking drinker's sector
         self.wet_sector = min(h.ns - 1, int(wx // h.sec_len))
         self.flock.step(1.0)
+        self.cams = make_cameras(h, self.flock, self.cfg)     # [] unless [camera] enabled (--camera)
+        self.next_frame = 0.0
         self.sensors = []
         for s in range(h.ns):
             sub = {"sensors": [x for x in self.cfg["sensors"] if int(x["sector"]) == s + 1]}
@@ -413,6 +416,13 @@ class HouseNode:
         if "offline" in c:
             for s in secs:
                 self.go_offline(s, bool(c["offline"]))
+        if c.get("down"):                       # one bird goes down (camera tests): in the camera's view if any
+            for s in secs:
+                box = self.cams[s].box if self.cams else None
+                k = self.flock.put_down(box=box, section=None if box else s)
+                self._event("control", f"S{s + 1}: a bird is down and stops moving"
+                            + (" (under the camera)" if box else "") if k is not None else f"S{s + 1}: no bird to put down",
+                            section=s + 1)
         if "water_factor" in c:
             for s in secs:
                 self.water_factor[s] = max(0.0, float(c["water_factor"]))
@@ -475,7 +485,8 @@ class HouseNode:
             for k, v in c["outside"].items():
                 if k in h.outside:
                     h.outside[k] = v if k == "wind_from" else float(v)
-            self._event("control", "outside changed")
+            self._event("control", f"outside: {h.outside['temp_c']:g} °C, RH {h.outside['rh']:g} %, "
+                                   f"wind {h.outside['wind_ms']:g} m/s from {h.outside.get('wind_from', 'north')}")
         if "wet_spot" in c:
             w = c["wet_spot"]
             if isinstance(w, dict):
@@ -583,6 +594,7 @@ class HouseNode:
             "birds": self.flock.birds, "birds_per_agent": self.flock.per_agent,
             "airflow_m3s": round(h.total_airflow(), 2),
             "sectors": sectors,
+            "cameras": [cam.footprint() for cam in self.cams],
             "events": self.events[-30:],
         }
 
@@ -612,6 +624,13 @@ class HouseNode:
                         self.publish_section(s, "readings", r, qos=1)
                 self._fallback()
                 self.next_publish = self.h.time_s + self.every_s
+            if self.cams and self.h.time_s >= self.next_frame:
+                for s, cam in enumerate(self.cams):
+                    if not self.offline[s]:                 # the camera hangs on the section's power
+                        fr = cam.frame()
+                        fr.pop("sim_truth_n", None)
+                        self.publish_section(s, "camera", fr, qos=0)
+                self.next_frame = self.h.time_s + float(self.cams[0].c["every_s"])
             if now - last_state >= self.state_period:
                 self.publish("flockguard/house/state", self.state_message())
                 last_state = now
@@ -630,10 +649,14 @@ def main():
     ap.add_argument("--state-hz", type=float, default=2.0)
     ap.add_argument("--fallback-s", type=float, default=HouseNode.FALLBACK_S,
                     help="seconds without a gateway heartbeat before the local thermostat (ESP32: 180)")
+    ap.add_argument("--camera", action="store_true",
+                    help="a simulated top-view camera per section (camera.py): frames on flockguard/<s>/camera")
     a = ap.parse_args()
     HouseNode.FALLBACK_S = a.fallback_s
     with open(a.config, "rb") as f:
         cfg = tomllib.load(f)
+    if a.camera:
+        cfg.setdefault("camera", {})["enabled"] = True
     node = HouseNode(cfg, a.speed, a.every, a.warmup, a.state_hz)
     node.connect(a.host, a.port)
     print(f"house node: {node.h.ns} sections on {a.host}:{a.port}, speed ×{a.speed:g}", flush=True)

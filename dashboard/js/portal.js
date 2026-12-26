@@ -38,8 +38,10 @@ export async function me() {
   } catch (e) {
     if (e.status === 401) { keep(null); return null; }
     if (e.status === 403) return null;      // must change the temporary password
-    if (e.status === 0 && kept()) return kept();   // no connection: the person who signed in on this phone
-    return undefined;                        // dev_server.py: no portal, no sign-in
+    if (e.status === 404) return undefined;  // dev_server.py: no portal, no sign-in
+    // no connection or a server error: the person who signed in on this phone, else the sign-in page;
+    // never the no-portal mode (that would show approvals and settings to anyone)
+    return kept() || null;
   }
 }
 

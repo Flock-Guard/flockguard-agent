@@ -4,11 +4,11 @@
 // Everything is checked again on the server: a worker never gets here.
 
 import { call } from "../portal.js";
-import { esc } from "../format.js";
+import { esc, stamp } from "../format.js";
 import { toast, confirmBox, passwordBox, busy } from "../ui.js";
 import { tip, empty } from "../bits.js";
 
-const when = ts => ts ? new Date(ts * 1000).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }) : "لم يدخل بعد";
+const when = ts => ts ? stamp(ts) : "لم يدخل بعد";
 
 /** Render the team of a customer into el. opts.customerId only for the admin. */
 export async function renderTeam(el, me, opts = {}) {
@@ -41,7 +41,7 @@ export async function renderTeam(el, me, opts = {}) {
       <summary><span class="plus">+</span> إضافة شخص <span class="hint">عامل أو مالك آخر، وستحصل على كلمة سر مؤقتة لتسلّمها له.</span></summary>
       <form class="form-grid" id="addForm" autocomplete="off">
         <label>الاسم<input name="name" required></label>
-        <label>اسم الدخول (إنكليزي)<input name="username" dir="ltr" required pattern="[A-Za-z0-9_.@-]{3,64}"></label>
+        <label>اسم الدخول (أحرف إنكليزية وأرقام)<input name="username" dir="ltr" required pattern="[A-Za-z0-9_.@-]{3,64}"></label>
         <label>الدور<select name="role"><option value="worker">عامل</option><option value="owner">مالك</option></select></label>
         <fieldset class="farms-pick" data-for="add"><legend>المزارع (للعامل)</legend>
           ${farms.length ? farms.map(f => `<label class="check"><input type="checkbox" name="farm" value="${f.id}"> ${esc(f.name)}</label>`).join("") : `<span class="muted">لا توجد مزارع بعد</span>`}
@@ -146,6 +146,6 @@ export function render(el, state) {
   if (el.dataset.loaded === "1" && el.dataset.for === String(state.me?.id)) return;
   el.dataset.loaded = "1"; el.dataset.for = String(state.me?.id);
   if (!state.me || state.me.role !== "owner") { el.innerHTML = `<div class="placeholder">هذه الصفحة للمالك.</div>`; return; }
-  el.innerHTML = `<div class="stack" id="teamRoot"><div class="placeholder">جارٍ التحميل…</div></div>`;
+  el.innerHTML = `<div class="stack" id="teamRoot"><div class="skeleton"></div></div>`;
   renderTeam(el.querySelector("#teamRoot"), state.me);
 }

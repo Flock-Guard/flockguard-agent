@@ -233,3 +233,20 @@ def test_agent_steps_are_explained_in_arabic():
     act = steps[2]
     assert act["category"] == "C" and act["category_ar"].startswith("C") and act["approval_id"]
     assert act["rule_ar"] and all(any("؀" <= ch <= "ۿ" for ch in r) for r in act["rule_ar"])
+
+
+def test_forecast_step_names_open_meteo_whatever_the_case():
+    from flockguard.step_text import found_ar
+    house = {"temp": 13.6, "source": "house now"}
+    for src in ("Open-Meteo", "open-meteo"):       # the demo's gateway_link.py writes it with capitals
+        assert "Open-Meteo (حقيقي)" in found_ar("get_weather_forecast", {}, {"hours": [house, {"temp": 5, "source": src}]})
+    sim = found_ar("get_weather_forecast", {}, {"hours": [{"temp": 5, "source": "simulation (offline)"}]})
+    assert "طقس المحاكاة" in sim
+
+
+def test_a_worker_task_is_never_called_confirmed_by_the_device():
+    from flockguard.step_text import found_ar
+    done = {"status": "done"}
+    assert "الجهاز" not in found_ar("propose_action", {"device": "worker_task"}, done)
+    assert "الجهاز" not in found_ar("propose_action", {"device": "set_target_temp"}, done)
+    assert found_ar("propose_action", {"device": "heater"}, done) == "نُفّذ وأكّده الجهاز"

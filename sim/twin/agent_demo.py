@@ -66,7 +66,7 @@ STEPS = [
 HOUSE_NORMAL = [{"scenario": "normal"}]
 HOUSE_STEPS = [
     ("goal1", "الهدف 1: تقييم البيت وضبط التدفئة والتهوية", [], GOAL1, 0),
-    ("heat", "حر: 31° بالخارج والشمس", [{"scenario": "heat"}], None, 480),
+    ("heat", "حر: 33° بالخارج والشمس", [{"scenario": "heat"}], None, 480),
     ("wet_spot", "بقعة مي بالفرشة (أمونيا)", HOUSE_NORMAL + [{"scenario": "wet_spot"}], None, 480),
     ("cold_night", "ليلة باردة: 2° وريح شمالية", HOUSE_NORMAL + [{"scenario": "cold_night"}], None, 480),
     ("humid", "رطوبة عالية 98% بالخارج", HOUSE_NORMAL + [{"scenario": "humid"}], None, 420),

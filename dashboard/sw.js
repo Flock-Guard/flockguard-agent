@@ -8,27 +8,28 @@
 // - Opening a page: the network first, then the kept index.html, then offline.html.
 // - Gateway data (readings, approvals, /api/…) is NEVER cached here: js/api.js keeps its own
 //   last copy and says how old it is, so the page can't show an old state as if it were live.
-const CACHE = "fg-shell-v5";
+const CACHE = "fg-shell-v62";
 const NET_WAIT_MS = 4000;
 const SHELL = [
-  "./", "index.html", "login.html", "offline.html", "manifest.webmanifest",
+  "./", "index.html", "login.html", "signup.html", "offline.html", "how.html", "manifest.webmanifest",
   "css/style.css", "css/portal.css",
   "js/app.js", "js/api.js", "js/bidi.js", "js/bits.js", "js/format.js", "js/labels.js", "js/perm.js",
-  "js/portal.js", "js/pwa.js", "js/ui.js", "js/login.js", "js/status.js",
+  "js/portal.js", "js/initials.js", "js/tour.js", "js/pwa.js", "js/ui.js", "js/login.js", "js/signup.js", "js/status.js", "js/advice.js",
   "js/pages/overview.js", "js/pages/approvals.js", "js/pages/tasks.js", "js/pages/flock.js",
-  "js/pages/report.js", "js/pages/impact.js", "js/pages/log.js", "js/pages/house.js", "js/pages/extras.js", "js/pages/charts.js",
-  "js/pages/farms.js", "js/pages/team.js", "js/pages/admin.js", "js/pages/account.js",
+  "js/pages/report.js", "js/pages/impact.js", "js/pages/log.js", "js/pages/house.js", "js/pages/extras.js", "js/pages/charts.js", "js/pages/timeline.js",
+  "js/pages/farms.js", "js/pages/team.js", "js/pages/admin.js", "js/pages/account.js", "js/pages/settings.js", "js/pages/night.js", "js/pages/how.js",
   "vendor/chart.umd.min.js",
   "fonts/IBMPlexSansArabic-Regular.woff2", "fonts/IBMPlexSansArabic-Medium.woff2",
   "fonts/IBMPlexSansArabic-SemiBold.woff2", "fonts/IBMPlexSansArabic-Bold.woff2",
   "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png",
 ];
-const STATIC = /^\/(index\.html|login\.html|offline\.html|manifest\.webmanifest|js\/|css\/|vendor\/|icons\/|fonts\/)/;
+const STATIC = /^\/(index\.html|login\.html|signup\.html|offline\.html|how\.html|manifest\.webmanifest|js\/|css\/|vendor\/|icons\/|fonts\/)/;
 
 self.addEventListener("install", (e) => {
-  // one missing file must not stop the rest from being kept
+  // all of the new version or none of it: a half-kept shell (weak Wi-Fi during a deploy) would mix old
+  // and new modules and blank the app. If a file fails, the install fails and the old version stays.
   e.waitUntil(caches.open(CACHE)
-    .then((c) => Promise.all(SHELL.map((u) => c.add(new Request(u, { cache: "reload" })).catch(() => null))))
+    .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" }))))
     .then(() => self.skipWaiting()));
 });
 
@@ -61,8 +62,8 @@ self.addEventListener("fetch", (e) => {
 
   if (req.mode === "navigate") {
     // only the app's pages; anything else (the gateway's /docs) goes straight to the network
-    if (!(url.pathname === "/" || /^\/(index|login)\.html$/.test(url.pathname))) return;
-    const page = url.pathname.endsWith("login.html") ? "login.html" : "index.html";
+    if (!(url.pathname === "/" || /^\/(index|login|signup)\.html$/.test(url.pathname))) return;
+    const page = url.pathname.endsWith("login.html") ? "login.html" : url.pathname.endsWith("signup.html") ? "signup.html" : "index.html";
     e.respondWith(fromNetwork(req, page)
       .catch(() => caches.match(page, { ignoreSearch: true }))
       .then((res) => res || caches.match("offline.html")));

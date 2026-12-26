@@ -41,7 +41,7 @@ class FakeGateway(BaseHTTPRequestHandler):
         if self.path.startswith("/readings"):
             return self._reply({"1": {"ts": 1, "temp": 28.5, "ok": 1}})
         if self.path.startswith("/report"):
-            return self._reply({"report_id": None, "text": "📋 التقرير\nالموافقات: 0\nالذكاء الاصطناعي: 3 استدعاء، 900 رمز",
+            return self._reply({"report_id": None, "text": "📋 التقرير\nالموافقات: 0\nالمساعد الذكي: 3 استدعاءات، 900 رمز",
                                 "data": {"age_days": 7, "llm": {"calls": 3, "cost_usd": 0.01}}})
         if self.path.startswith("/llm"):
             return self._reply({"calls": 3})
@@ -166,11 +166,11 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(ownerA.req("GET", f"/farms/h{ha1['id']}/llm/usage")[0], 404)
         st, rep = ownerA.req("GET", f"/farms/h{ha1['id']}/report?store=false")
         self.assertEqual(st, 200)
-        self.assertNotIn("llm", rep["data"]); self.assertNotIn("الذكاء الاصطناعي", rep["text"]); self.assertIn("الموافقات", rep["text"])
+        self.assertNotIn("llm", rep["data"]); self.assertNotIn("المساعد الذكي", rep["text"]); self.assertIn("الموافقات", rep["text"])
         st, ev = ownerA.req("GET", f"/farms/h{ha1['id']}/events?hours=24")
         self.assertEqual([e["kind"] for e in ev], ["deviation"])
         self.assertEqual(admin.req("GET", f"/farms/h{ha1['id']}/llm/usage"), (200, {"calls": 3}))
-        self.assertIn("الذكاء الاصطناعي", admin.req("GET", f"/farms/h{ha1['id']}/report")[1]["text"])
+        self.assertIn("المساعد الذكي", admin.req("GET", f"/farms/h{ha1['id']}/report")[1]["text"])
         FakeGateway.seen.clear()
         st, r = ownerA.req("POST", f"/farms/h{ha1['id']}/approvals/7", {"approve": True})
         self.assertEqual((st, r.get("code")), (200, "approved"))
@@ -236,8 +236,22 @@ class PortalTest(unittest.TestCase):
         self.assertIn(("POST", "/house", "SECRET-A", "A"), FakeGateway.seen)
         self.assertNotEqual(admin.req("POST", hp + "/house", {"profile": {"birds": 1500}})[0], 403)
         self.assertEqual(ownerA.req("POST", f"/farms/h{hb1['id']}/house", {"profile": {}})[0], 404, "another customer's house")
+        # «الإعدادات»: the owner's (and the admin's) page; a worker neither reads nor starts a flock
+        self.assertEqual(worker.req("GET", hp + "/settings")[0], 404)
+        self.assertEqual(worker.req("GET", hp + "/goals")[0], 404, "the goal chat is the owner's")
+        self.assertEqual(worker.req("POST", "/api/me", {"name": "x" * 300})[0], 400, "no field is a novel")
+        FakeGateway.seen.clear()
+        self.assertEqual(worker.req("POST", hp + "/settings/flock", {"start_date": "2026-12-20"})[0], 403)
+        self.assertEqual(worker.req("POST", hp + "/settings/alerts", {"report_hour": 5})[0], 403)
+        self.assertFalse([x for x in FakeGateway.seen if x[0] == "POST"], "nothing reached the gateway")
+        self.assertEqual(ownerA.req("GET", hp + "/settings")[0], 200)
+        self.assertEqual(ownerA.req("POST", hp + "/settings/flock", {"start_date": "2026-12-20"})[0], 200)
+        self.assertIn(("POST", "/settings/flock", "SECRET-A", "A"), FakeGateway.seen)
+        self.assertNotEqual(admin.req("POST", hp + "/settings/alerts", {"report_hour": 6})[0], 403)
+        self.assertEqual(ownerA.req("POST", hp + "/settings/other", {})[0], 404, "only flock and alerts are written")
         acts = {a["action"] for a in ownerA.req("GET", "/api/audit")[1]}
         self.assertTrue({"house.saved", "task.done"} <= acts, acts)
+        self.assertIn("flock.started", acts)
 
         # «الأثر»: the owner and the admin; the worker gets 404 and nothing is forwarded
         FakeGateway.seen.clear()
@@ -317,11 +331,134 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(codes[:8], [401] * 8)
         self.assertEqual(codes[8], 429)
 
+    def test_session_401_is_marked(self):
+        # the page signs in again only on this header; a 401 the gateway sends through the portal has none
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(self.url + "/farms", timeout=10)
+        self.assertEqual(cm.exception.code, 401)
+        self.assertEqual(cm.exception.headers.get("X-FG-Session"), "none")
+
     def test_password_hash(self):
         h = hash_password("correct horse")
         self.assertTrue(check_password("correct horse", h))
         self.assertFalse(check_password("wrong horse", h))
         self.assertNotEqual(h, hash_password("correct horse"), "a new salt every time")
+
+
+class AccountsTest(unittest.TestCase):
+    """«اطلب حساباً» with the admin's approval, and «حسابي»: profile, devices, activity (22 Dec)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.db = PortalDB(":memory:")
+        cls.db.create_user("boss", "مدير", "admin", None, "admin-pass-1", must_change=False)
+        cls.srv, cls.url = serve(make_handler(cls.db, HERE))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def test_request_approve_and_profile(self):
+        guest = Client(self.url)
+        # a request needs a name and a real-looking phone; a bot that fills the hidden field gets "ok" and nothing is stored
+        self.assertEqual(guest.req("POST", "/api/signup", {"name": "م", "phone": "0991234567"})[0], 400)
+        self.assertEqual(guest.req("POST", "/api/signup", {"name": "مربّي", "phone": "hello"})[0], 400)
+        self.assertEqual(guest.req("POST", "/api/signup", {"name": "بوت", "phone": "0991234567", "website": "x"})[0], 200)
+        self.assertIsNone(self.db.one("SELECT id FROM signup_requests WHERE name = 'بوت'"))
+        st, _ = guest.req("POST", "/api/signup", {"name": "مربّي تجريبي", "phone": "+963 991 234 567", "area": "ريف حلب",
+                                                   "house_type": "open", "birds": 1500, "note": "عنبران"})
+        self.assertEqual(st, 201)
+        self.assertEqual(guest.req("POST", "/api/signup", {"name": "مربّي تجريبي", "phone": "+٩٦٣-٩٩١٢٣٤٥٦٧"})[0], 409,
+                         "the same phone twice while pending")
+        self.assertEqual(guest.req("GET", "/api/admin/requests")[0], 401, "requests are not public")
+
+        admin = Client(self.url)
+        admin.login("boss", "admin-pass-1")
+        st, reqs = admin.req("GET", "/api/admin/requests")
+        r = next(x for x in reqs if x["status"] == "pending")
+        self.assertEqual((r["name"], r["birds"], r["house_type"]), ("مربّي تجريبي", 1500, "open"))
+        st, out = admin.req("POST", f"/api/admin/requests/{r['id']}", {"action": "approve", "username": "farm234567"})
+        self.assertEqual(st, 201, out)
+        self.assertEqual(admin.req("POST", f"/api/admin/requests/{r['id']}", {"action": "reject"})[0], 409, "decided once")
+        farm = self.db.one("SELECT * FROM farms WHERE customer_id = ?", (out["customer_id"],))
+        self.assertEqual(farm["name"], "مزرعة ريف حلب")
+
+        # the new owner signs in with the temporary password, changes it, then edits the profile
+        owner = Client(self.url)
+        st, me = owner.login("farm234567", out["password"])
+        self.assertTrue(me["must_change"])
+        self.assertEqual(me["phone"], "+963991234567", "one way to write a number")
+        self.assertEqual(owner.req("GET", "/api/me/sessions")[0], 403, "first the temporary password")
+        owner.req("POST", "/api/me/password", {"old": out["password"], "new": "my-own-pass"})
+        self.assertEqual(owner.req("POST", "/api/me", {"name": "x"})[0], 400)
+        self.assertEqual(owner.req("POST", "/api/me", {"phone": "abc"})[0], 400)
+        st, me = owner.req("POST", "/api/me", {"name": "أبو أحمد", "phone": ""})
+        self.assertEqual((st, me["name"], me["phone"]), (200, "أبو أحمد", ""))
+
+        # devices: a second sign-in shows up, and can be ended from the first
+        phone = Client(self.url)
+        phone.req("POST", "/api/login", {"username": "farm234567", "password": "my-own-pass"},
+                  headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/131.0 Mobile Safari/537.36"})
+        st, ses = owner.req("GET", "/api/me/sessions")
+        self.assertEqual(len(ses), 2)
+        other = next(s for s in ses if not s["current"])
+        self.assertEqual(other["device"], "Chrome على Android")
+        mine = next(s for s in ses if s["current"])
+        self.assertEqual(owner.req("POST", f"/api/me/sessions/{mine['id']}/end", {})[0], 400, "this device signs out with «خروج»")
+        self.assertEqual(owner.req("POST", f"/api/me/sessions/{other['id']}/end", {})[0], 200)
+        self.assertEqual(phone.req("GET", "/api/me")[0], 401, "the ended device is out")
+        self.assertEqual(admin.req("POST", f"/api/me/sessions/{mine['id']}/end", {})[0], 404, "nobody ends another person's session")
+
+        # activity: my own lines only
+        st, act = owner.req("GET", "/api/me/activity")
+        kinds = {a["action"] for a in act}
+        self.assertTrue({"login", "password.changed", "profile.changed", "sessions.ended"} <= kinds, kinds)
+        self.assertNotIn("signup.approved", kinds)
+
+        # a refused request stays, with no account
+        guest.req("POST", "/api/signup", {"name": "طلب آخر", "phone": "0944000111"})
+        rid = self.db.one("SELECT id FROM signup_requests WHERE name = 'طلب آخر'")["id"]
+        self.assertEqual(owner.req("POST", f"/api/admin/requests/{rid}", {"action": "reject"})[0], 404, "only the admin decides")
+        self.assertEqual(admin.req("POST", f"/api/admin/requests/{rid}", {"action": "reject", "reason": "خارج المنطقة"})[0], 200)
+        self.assertEqual(self.db.one("SELECT status FROM signup_requests WHERE id = ?", (rid,))["status"], "rejected")
+
+    def test_old_database_is_upgraded(self):
+        import sqlite3, tempfile, os
+        path = os.path.join(tempfile.mkdtemp(), "old.db")
+        c = sqlite3.connect(path)
+        c.executescript("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, name TEXT, role TEXT, customer_id INTEGER, "
+                        "pw_hash TEXT, active INTEGER DEFAULT 1, must_change INTEGER DEFAULT 1, created REAL, last_login REAL);"
+                        "CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER, created REAL, expires REAL);"
+                        "PRAGMA user_version = 1;")
+        c.close()
+        db = PortalDB(path)
+        self.assertIn("phone", {r["name"] for r in db.q("PRAGMA table_info(users)")})
+        self.assertTrue({"device", "last_seen"} <= {r["name"] for r in db.q("PRAGMA table_info(sessions)")})
+
+
+class StaticFilesTest(unittest.TestCase):
+    """The servers hand out the app only: never their code, the tests or a database in the folder."""
+
+    def test_allowlist(self):
+        from portal.static import allowed
+        for ok in ("/", "/index.html", "/login.html", "/signup.html", "/sw.js", "/css/style.css", "/js/pages/admin.js",
+                   "/fonts/IBMPlexSansArabic-Bold.woff2", "/icons/icon-192.png", "/vendor/chart.umd.min.js"):
+            self.assertTrue(allowed(ok), ok)
+        for bad in ("/portal.db", "/portal/server.py", "/portal/db.py", "/dev_server.py", "/tests/test_portal.py",
+                    "/farms.example.json", "/README.md", "/js/../portal.db", "/.git/config", "/js/%2e%2e/portal.db",
+                    "/css//style.css", "/js/app.py"):
+            self.assertFalse(allowed(bad), bad)
+
+    def test_portal_refuses_code(self):
+        db = PortalDB(":memory:")
+        srv, url = serve(make_handler(db, HERE))
+        try:
+            c = Client(url)
+            self.assertEqual(c.req("GET", "/login.html")[0], 200)
+            for bad in ("/portal/server.py", "/portal.db", "/tests/test_portal.py", "/dev_server.py"):
+                self.assertEqual(c.req("GET", bad)[0], 404, bad)
+        finally:
+            srv.shutdown()
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#13294b">
+  <meta name="theme-color" content="#0c3b40">
   <title>لوحة تحكم FlockGuard</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -16,10 +16,10 @@
 <body>
   <aside class="sidebar">
     <div class="brand">
-      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m8.5 12 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><defs><mask id="fgchick1"><rect width="24" height="24" fill="#fff"/><circle cx="10.35" cy="8.95" r=".5" fill="#000"/><path d="M13.1 12.4c1.05.25 1.75 1.05 1.8 2.15" fill="none" stroke="#000" stroke-width=".75" stroke-linecap="round"/></mask></defs><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><g fill="currentColor" mask="url(#fgchick1)"><circle cx="12.4" cy="13.6" r="3.7"/><circle cx="10.9" cy="9.3" r="2.35"/><path d="M8.75 9.05 7.3 9.65l1.45.6Z"/><path d="M10.6 6.95c.1-.75.55-1.2 1.15-1.3-.2.4-.2.8-.05 1.2Z"/></g><path d="M11.4 17.15v1.15M13.4 17.15v1.15" fill="none" stroke="currentColor" stroke-width=".9" stroke-linecap="round"/></svg>
       <div>
         <div class="brand-name">FlockGuard</div>
-        <div class="brand-sub" id="brandSub">المجسّم · قسمان</div>
+        <div class="brand-sub" id="brandSub"></div>
       </div>
     </div>
 
@@ -39,7 +39,7 @@
         <b class="badge" id="tasksBadge" hidden>0</b>
       </a>
       <a href="#flock" data-page="flock">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M6 20V9h12v11"/><path d="M9 9V6a3 3 0 0 1 6 0v3"/><path d="M10 14h4"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9h11l1.6 10.5a1 1 0 0 1-1 1.1H5.9a1 1 0 0 1-1-1.1z"/><circle cx="12" cy="5.2" r="2"/><path d="M12 7.2V9"/><path d="M12 15.5l2.2-2.2"/><path d="M9 15.5a3 3 0 0 1 6 0"/></svg>
         <span>سجل الفوج</span>
       </a>
       <button type="button" class="more-btn" id="moreBtn" aria-expanded="false" aria-controls="navMore">
@@ -48,8 +48,8 @@
         <b class="badge dot" id="moreBadge" hidden></b>
       </button>
       <div class="nav-more" id="navMore">
-        <span class="nav-group">العنبر</span>
-        <a href="#report" data-page="report">
+        <span class="nav-group" data-boss>الفوج</span>
+        <a href="#report" data-page="report" data-boss>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
           <span>التقرير</span>
         </a>
@@ -57,13 +57,18 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M4 16l5-5 4 3 7-7"/><path d="M15 7h5v5"/></svg>
           <span>الأثر</span>
         </a>
-        <a href="#log" data-page="log">
+        <span class="nav-group" data-boss>النظام</span>
+        <a href="#log" data-page="log" data-boss>
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
-          <span>سجل القرارات</span>
+          <span>ماذا فعل النظام</span>
         </a>
-        <a href="#house" data-page="house">
+        <a href="#settings" data-page="settings" data-boss>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
-          <span>إعدادات العنبر</span>
+          <span>الإعدادات</span>
+        </a>
+        <a href="#how" data-page="how" data-boss>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2.2"/><circle cx="19" cy="6" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="M7.2 6h9.6M6.2 8l4.6 8M17.8 8l-4.6 8"/></svg>
+          <span>كيف يعمل النظام</span>
         </a>
         <span class="nav-group" data-portal hidden>الحساب</span>
         <a href="#farms" data-page="farms" data-portal hidden>
@@ -76,7 +81,7 @@
         </a>
         <a href="#admin" data-page="admin" data-role="admin" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
-          <span>الإدارة</span>
+          <span>الإدارة</span><b class="badge" id="reqBadge" hidden></b>
         </a>
         <a href="#account" data-page="account" data-portal class="phone-only" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.8-3.8 3.7-6 7.5-6s6.7 2.2 7.5 6"/></svg>
@@ -85,21 +90,23 @@
         <button type="button" class="nav-logout phone-only" data-portal data-logout hidden>تسجيل الخروج</button>
         <button type="button" class="install-btn phone-only" data-install hidden>تثبيت التطبيق على جهازك</button>
         <button type="button" class="reset-btn phone-only" data-reset hidden>إعادة العرض لبدايته</button>
+        <button type="button" class="tour-btn phone-only" data-tour>جولة سريعة في اللوحة</button>
       </div>
     </nav>
 
-    <section class="sys" aria-labelledby="sysTitle">
+    <section class="sys" aria-labelledby="sysTitle" id="sysBox" hidden>
       <h2 id="sysTitle">حالة النظام</h2>
       <ul>
-        <li><span>البوابة</span><span id="sysGateway" class="dot-label">…</span></li>
+        <li><span>المدجنة</span><span id="sysGateway" class="dot-label">…</span></li>
         <li><span>الأقسام</span><span id="sysSections" class="dot-label">…</span></li>
         <li><span>الحساسات</span><span id="sysSensors" class="dot-label">…</span></li>
         <li><span>الطقس</span><span id="sysWeather" class="dot-label">…</span></li>
-        <li><span>الذكاء الاصطناعي</span><span id="sysLlm" class="dot-label">…</span></li>
+        <li><span>المساعد</span><span id="sysLlm" class="dot-label">…</span></li>
       </ul>
     </section>
 
     <button type="button" class="reset-btn desk-only" data-reset hidden>إعادة العرض لبدايته</button>
+    <button type="button" class="tour-btn desk-only" data-tour>جولة سريعة في اللوحة</button>
 
     <button type="button" class="install-btn desk-only" data-install hidden>تثبيت التطبيق على جهازك</button>
 
@@ -111,7 +118,7 @@
 
   <main>
     <header class="topbar">
-      <div>
+      <div class="top-title">
         <div class="crumb" id="crumb">عمر الفوج: …</div>
         <h1 id="pageTitle">الرئيسية</h1>
       </div>
@@ -122,8 +129,21 @@
           <select id="farm"></select>
           <a class="viewer-link" id="viewer" target="_blank" rel="noopener" hidden>المحاكاة ثلاثية الأبعاد ↗</a>
         </div>
-        <div class="live" id="live" role="status">
+        <div class="live" id="live" aria-live="off">
           <i class="pulse"></i><span id="liveText">جارٍ الاتصال…</span>
+        </div>
+      </div>
+      <div class="me-menu" id="meMenu" hidden>
+        <button type="button" class="avatar-btn" id="meBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="mePop" title="حسابي">
+          <span id="meInitials"></span></button>
+        <div class="me-pop" id="mePop" role="menu" hidden>
+          <div class="me-pop-head"><span class="avatar" id="mePopInitials" aria-hidden="true"></span>
+            <div><b id="mePopName"></b><span id="mePopRole"></span></div></div>
+          <a role="menuitem" href="#account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.8-3.8 3.7-6 7.5-6s6.7 2.2 7.5 6"/></svg>حسابي</a>
+          <a role="menuitem" href="#settings" data-boss><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>الإعدادات</a>
+          <a role="menuitem" href="#team" data-role="owner" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 14.2c2.3.2 4 1.8 4.6 4.8"/></svg>الفريق</a>
+          <a role="menuitem" href="#admin" data-role="admin" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3"/></svg>الإدارة</a>
+          <button type="button" role="menuitem" class="me-out" data-logout><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></svg>تسجيل الخروج</button>
         </div>
       </div>
     </header>
@@ -135,10 +155,12 @@
     <section class="page" id="page-approvals" data-title="الموافقات" hidden></section>
     <section class="page" id="page-tasks" data-title="المهام" hidden></section>
     <section class="page" id="page-flock" data-title="سجل الفوج" hidden></section>
-    <section class="page" id="page-log" data-title="سجل القرارات" hidden></section>
+    <section class="page" id="page-log" data-title="ماذا فعل النظام" hidden></section>
     <section class="page" id="page-impact" data-title="الأثر" hidden></section>
-    <section class="page" id="page-report" data-title="تقرير اليوم" hidden></section>
+    <section class="page" id="page-report" data-title="التقرير" hidden></section>
     <section class="page" id="page-house" data-title="إعدادات العنبر" hidden></section>
+    <section class="page" id="page-settings" data-title="الإعدادات" hidden></section>
+    <section class="page" id="page-how" data-title="كيف يعمل النظام" hidden></section>
     <section class="page" id="page-farms" data-title="المزارع" hidden></section>
     <section class="page" id="page-team" data-title="الفريق" hidden></section>
     <section class="page" id="page-admin" data-title="الإدارة" hidden></section>

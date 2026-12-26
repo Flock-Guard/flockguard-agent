@@ -15,12 +15,15 @@ SIM="$T/sim"; GW="$T/gateway"; LOG="$T/logs"; RUN="$T/run"
 # Cost control: every agent run costs DeepSeek tokens (~15k). On the server the house runs in real time,
 # the gateway checks once a minute and waits 15 min before asking again about the same section, and
 # the agent is capped per hour and per day whoever asks (monitor, camera, worker, viewer visitors).
+# The scenario page (lab.html, open to every visitor) has its own cap on top: LAB_HOUR and LAB_DAY.
 #   SPEED=10 RUNS_HOUR=20 ~/twin/start.sh     to override for a demo
 SPEED="${SPEED:-1}"
 MONITOR_S="${MONITOR_S:-60}"
 FOLLOWUP_MIN="${FOLLOWUP_MIN:-15}"
 RUNS_HOUR="${RUNS_HOUR:-6}"
 RUNS_DAY="${RUNS_DAY:-48}"
+LAB_HOUR="${LAB_HOUR:-10}"
+LAB_DAY="${LAB_DAY:-50}"
 mkdir -p "$LOG" "$RUN" "$SIM/out"
 "$T/stop.sh" >/dev/null 2>&1 || true
 
@@ -55,7 +58,7 @@ start broker   "$SIM/.venv/bin/amqtt" -c broker_house.yaml
 sleep 3
 start house    "$SIM/.venv/bin/python" house_node.py --port 1884 --speed "$SPEED"
 sleep 4
-start gateway  "$GW/.venv/bin/python" gateway_link.py --house --fresh --port 1884 --api-port 8002 --gateway "$GW" $LLM                --monitor-s "$MONITOR_S" --followup-min "$FOLLOWUP_MIN"                --max-runs-per-hour "$RUNS_HOUR" --max-runs-per-day "$RUNS_DAY"
+start gateway  "$GW/.venv/bin/python" gateway_link.py --house --fresh --port 1884 --api-port 8002 --gateway "$GW" $LLM                --monitor-s "$MONITOR_S" --followup-min "$FOLLOWUP_MIN"                --max-runs-per-hour "$RUNS_HOUR" --max-runs-per-day "$RUNS_DAY" --lab-runs-per-hour "$LAB_HOUR" --lab-runs-per-day "$LAB_DAY"
 start viewer   "$SIM/.venv/bin/python" viewer3d/server.py --bind 0.0.0.0 --port 8901 --mqtt-port 1884 \
                --gateway http://127.0.0.1:8002 "${AUTH[@]}"
 if [ -f "$T/dashboard/dev_server.py" ]; then

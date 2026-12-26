@@ -7,6 +7,7 @@
 // (serverNow), so a phone whose clock is off does not mark live sections stale.
 
 import { serverNow } from "./api.js";
+import { farmMidnight } from "./format.js";
 
 export const LEVELS = {
   normal:   { label: "طبيعي",       tone: "ok" },
@@ -14,11 +15,15 @@ export const LEVELS = {
   hot:      { label: "حار",         tone: "hot" },
   critical: { label: "حرج",         tone: "crit" },
   cold:     { label: "بارد",        tone: "cold" },
-  air:      { label: "هواء سيئ",    tone: "warn" },
+  air:      { label: "هواء ثقيل",   tone: "warn" },
   fault:    { label: "عطل حساس",    tone: "crit" },
   stale:    { label: "لا قراءات",   tone: "muted" },
 };
 
+// Same as reference.py: CRITICAL_COLD_BELOW_C, RH_HOT_C, RH_BROODING_MIN (Table 6.1)
+const CRITICAL_COLD_BELOW_C = 6;
+const RH_HOT_C = 29;
+const RH_HOT_MIN = 50;
 const STALE_AFTER_S = 180;   // the nodes send every 60 s; 3 missed readings = offline
 // Same as water_consumed() in gateway/flockguard/tools.py:
 const TANK_DEADBAND_L = 0.2;  // smaller level changes are sensor noise
@@ -29,7 +34,7 @@ const TANK_REFILL_L = 0.5;    // a bigger rise is a refill
  *          level is a key of LEVELS; temp/nh3/co2 are the tone of each value.
  */
 export function classify(reading, guidance, now = serverNow()) {
-  const out = { level: "normal", problems: [], dt: null, temp: "ok", nh3: "ok", co2: "ok" };
+  const out = { level: "normal", problems: [], dt: null, temp: "ok", nh3: "ok", co2: "ok", rh: "ok" };
   if (!reading) return { ...out, level: "stale", problems: ["لا توجد قراءات من هذا القسم"] };
   // The gateway marks a node silent for more than 3 min (ok: 0, stale_min); the
   // second test covers an older gateway and the time between two refreshes.
@@ -49,6 +54,7 @@ export function classify(reading, guidance, now = serverNow()) {
     if (dt >= 6)          set(out, "critical", "temp", "crit", msg);
     else if (dt >= 3)     set(out, "hot", "temp", "hot", msg);
     else if (dt > band)   set(out, "warm", "temp", "warn", msg);
+    else if (dt <= -CRITICAL_COLD_BELOW_C) set(out, "critical", "temp", "crit", msg);
     else if (dt < -band)  set(out, "cold", "temp", "cold", msg);
   }
 
@@ -64,6 +70,20 @@ export function classify(reading, guidance, now = serverNow()) {
     out.co2 = "hot";
     out.problems.push(`CO₂ ${fmt(reading.co2, 0)} ppm فوق الحد ${fmt(co2Max, 0)}`);
     if (out.level === "normal") out.level = "air";
+  }
+  // humidity for the flock's age, like the gateway ([H] p. 29, p. 33, Table 6.1)
+  const [lo, hi] = guidance.rh_acceptable_pct_for_age || [];
+  if (reading.rh != null) {
+    let msg = null;
+    if (lo != null && reading.rh < lo) msg = `الرطوبة ${fmt(reading.rh, 0)}%، أقل من ${fmt(lo, 0)}% المناسبة لعمر الفوج`;
+    else if (hi != null && reading.rh > hi) msg = `الرطوبة ${fmt(reading.rh, 0)}%، أعلى من ${fmt(hi, 0)}% المناسبة لعمر الفوج`;
+    else if (reading.temp != null && reading.temp > RH_HOT_C && reading.rh < RH_HOT_MIN)
+      msg = `الرطوبة ${fmt(reading.rh, 0)}% مع حرارة فوق ${RH_HOT_C} °م: الجو جاف جداً`;
+    if (msg) {
+      out.rh = "hot";
+      out.problems.push(msg);
+      if (out.level === "normal") out.level = "air";
+    }
   }
   return out;
 }
@@ -105,7 +125,7 @@ export function waterUsed(history, from, to = serverNow()) {
  * less); alert is true when it passes guidance.water_drop_alert_fraction.
  */
 export function waterToday(history, guidance, now = serverNow()) {
-  const midnight = new Date(now); midnight.setHours(0, 0, 0, 0);
+  const midnight = farmMidnight(now);
   const today = waterUsed(history, midnight, now);
   const day = 24 * 3600 * 1000;
   const yesterday = waterUsed(history, new Date(midnight - day), new Date(now - day));
@@ -119,9 +139,16 @@ export function waterToday(history, guidance, now = serverNow()) {
 export function tankHoursLeft(history, now = serverNow()) {
   const last = history[history.length - 1];
   if (!last || last.tank_l == null) return null;
-  const used = waterUsed(history, new Date(now - 2 * 3600 * 1000), now);
+  // divide by the hours the readings really cover (after a start, a reset or a gap that is
+  // less than 2 h; dividing by 2 h made «يكفي ≈ 46 يوم» out of 6 minutes of data)
+  const since = new Date(now - 2 * 3600 * 1000);
+  const first = history.find(r => r.time >= since && r.tank_l != null);
+  if (!first) return null;
+  const hours = (last.time - first.time) / 3600000;
+  if (hours < 0.5) return null;          // too little data to judge
+  const used = waterUsed(history, since, now);
   if (!used) return null;
-  return last.tank_l / (used / 2);
+  return last.tank_l / (used / hours);
 }
 
 /** ↑ / ↓ / → comparing a value with about an hour ago. */

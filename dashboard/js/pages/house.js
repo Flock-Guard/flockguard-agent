@@ -7,30 +7,30 @@
 
 import * as api from "../api.js";
 import { esc, num } from "../format.js";
-import { icon, empty } from "../bits.js";
-import { toast } from "../ui.js";
+import { icon, empty, skeleton } from "../bits.js";
+import { toast, failToast, errorText } from "../ui.js";
 import { can } from "../perm.js";
 
 // ---------- the questions ----------
 const MODES = {
   windows: [
-    ["auto", "يفتحها النظام ويغلقها", "محرّك على الستائر أو الشبابيك، يحرّكه الوكيل بنفسه."],
-    ["manual", "يفتحها العامل بيده", "يرسل الوكيل للعامل مهمة: افتح أو أغلق."],
+    ["auto", "يفتحها النظام ويغلقها", "محرّك على الستائر أو الشبابيك، يحرّكه المساعد بنفسه."],
+    ["manual", "يفتحها العامل بيده", "يرسل المساعد للعامل مهمة: افتح أو أغلق."],
     ["none", "لا توجد", "العنبر بلا ستائر أو شبابيك تُفتح."],
   ],
   fans: [
-    ["auto", "يشغّلها النظام", "المراوح موصولة بالنظام، ويشغّلها الوكيل حسب الحاجة."],
-    ["manual", "يشغّلها العامل بيده", "يرسل الوكيل للعامل مهمة: شغّل أو أطفئ."],
+    ["auto", "يشغّلها النظام", "المراوح موصولة بالنظام، ويشغّلها المساعد حسب الحاجة."],
+    ["manual", "يشغّلها العامل بيده", "يرسل المساعد للعامل مهمة: شغّل أو أطفئ."],
     ["none", "لا توجد مراوح", "التهوية من الشبابيك فقط."],
   ],
   mist: [
-    ["auto", "يشغّله النظام", "خط الرذاذ موصول بالنظام، ويشغّله الوكيل في الحر."],
-    ["manual", "يشغّله العامل بيده", "يرسل الوكيل للعامل مهمة عند الحاجة."],
-    ["none", "لا يوجد رذاذ", "لا يقترح الوكيل الرذاذ أبداً."],
+    ["auto", "يشغّله النظام", "خط الرذاذ موصول بالنظام، ويشغّله المساعد في الحر."],
+    ["manual", "يشغّله العامل بيده", "يرسل المساعد للعامل مهمة عند الحاجة."],
+    ["none", "لا يوجد رذاذ", "لا يقترح المساعد الرذاذ أبداً."],
   ],
   pads: [
-    ["manual", "توجد، ويشغّلها العامل", "يذكّر الوكيلُ العاملَ بتشغيلها في الحر."],
-    ["none", "لا توجد", "لا يقترح الوكيل خلايا التبريد."],
+    ["manual", "توجد، ويشغّلها العامل", "يذكّر المساعدُ العاملَ بتشغيلها في الحر."],
+    ["none", "لا توجد", "لا يقترح المساعد خلايا التبريد."],
   ],
   alarm: [
     ["auto", "يوجد إنذار", "صفّارة أو ضوء يشغّله النظام في الخطر."],
@@ -47,13 +47,13 @@ const STEPS = [
   { id: "type", title: "ما نوع عنبرك؟", fields: [{ key: "house_type", type: "choice", options: [
       ["open", "مفتوح الجوانب", "ستائر أو شبابيك على الجانبين، والهواء يدخل منها."],
       ["closed", "مغلق", "جدران مغلقة، والتهوية بالمراوح."]] }] },
-  { id: "birds", title: "كم طيراً في العنبر؟", why: "يحسب الوكيل منه الماء والعلف المتوقّعين.", fields: [
+  { id: "birds", title: "كم طيراً في العنبر؟", why: "يحسب المساعد منه الماء والعلف المتوقّعين.", fields: [
       { key: "birds", type: "number", req: true, label: "عدد الطيور في العنبر كله", min: 1, max: 200000, unit: "طير", big: true },
       { key: "breed", type: "text", label: "السلالة (اختياري)", placeholder: "مثلاً Ross 308", suggest: ["Ross 308", "Cobb 500", "Indian River"] }] },
   { id: "fuel", title: "بماذا تُدفّئ العنبر؟", fields: [{ key: "heating.fuel", type: "choice", options: FUELS, cols: 3 }] },
   { id: "heatmode", title: "من يشغّل التدفئة؟", show: p => p.heating.fuel !== "none", fields: [{ key: "heating.mode", type: "choice", options: [
-      ["auto", "يشغّلها النظام", "الدفاية موصولة بالنظام، ويرفعها الوكيل ويخفضها بنفسه."],
-      ["manual", "يشغّلها العامل بيده", "يرسل الوكيل للعامل مهمة: ارفع الدفاية أو اخفضها."]] }] },
+      ["auto", "يشغّلها النظام", "الدفاية موصولة بالنظام، ويرفعها المساعد ويخفضها بنفسه."],
+      ["manual", "يشغّلها العامل بيده", "يرسل المساعد للعامل مهمة: ارفع الدفاية أو اخفضها."]] }] },
   { id: "levels", title: "كيف تعمل الدفاية؟", show: p => p.heating.fuel !== "none", fields: [{ key: "heating.levels", type: "choice", number: true, options: [
       ["1", "تشغيل وإطفاء فقط", "الدفاية إمّا تعمل أو مطفأة."],
       ["2", "درجتان", "منخفضة وعالية."],
@@ -71,12 +71,12 @@ const STEPS = [
         ["sensor", "عليه حساس مستوى", "النظام يقرأ الماء في الخزان بنفسه."],
         ["manual", "العامل يقرأ الخزان", "يسجّل العامل مستوى الخزان بيده."],
         ["none", "لا يوجد خزان", "الماء من الشبكة مباشرة."]] },
-      { key: "water.capacity_l", type: "number", label: "سعة الخزان", min: 1, max: 100000, unit: "لتر", show: p => p.water.mode !== "none" },
+      { key: "water.capacity_l", type: "number", label: "سعة الخزان الواحد", min: 1, max: 100000, unit: "لتر", show: p => p.water.mode !== "none" },
       { key: "water.sections", type: "sections", label: "الأقسام التي لها خزان", show: (p, h) => p.water.mode !== "none" && h.sections.length > 1 }] },
   { id: "alarm", title: "الإنذار", fields: [{ key: "alarm.mode", type: "choice", options: MODES.alarm }] },
-  { id: "notes", title: "ملاحظات للوكيل (اختياري)", why: "أي شيء يساعد الوكيل على فهم عنبرك.", fields: [
+  { id: "notes", title: "ملاحظات للمساعد (اختياري)", why: "أي شيء يساعد المساعد على فهم عنبرك.", fields: [
       { key: "notes", type: "textarea", max: 300, placeholder: "مثلاً: الشباك الشمالي في القسم 1 مكسور.",
-        warn: "لا تكتب أسماء أشخاص أو أرقام هواتف: هذه الملاحظات تصل إلى الوكيل." }] },
+        warn: "لا تكتب أسماء أشخاص أو أرقام هواتف: هذه الملاحظات تصل إلى المساعد." }] },
 ];
 
 // ---------- the draft profile ----------
@@ -205,11 +205,11 @@ export function render(el, state, context) {
   root = el; st = state; ctx = context;
   const house = state.house;
   if (state.houseMissing || (!house && state.updated)) {
-    root.innerHTML = `<div class="card">${empty("task", "إعدادات العنبر غير متاحة بعد", "هذه البوابة نسخة أقدم لا تحفظ إعدادات العنبر.")}</div>`;
+    root.innerHTML = `<div class="card">${empty("task", "إعدادات العنبر غير متاحة بعد", "نظام هذه المدجنة نسخة أقدم لا تحفظ إعدادات العنبر.")}</div>`;
     shownFor = null;
     return;
   }
-  if (!house) { root.innerHTML = `<div class="placeholder">جارٍ التحميل…</div>`; return; }
+  if (!house) { root.innerHTML = `<div class="stack narrow">${skeleton("card")}${skeleton("list", 3)}</div>`; return; }
   if (dirty && shownFor && root.querySelector(".house-form")) return;   // never redraw over someone's changes
   if (shownFor === house && root.querySelector(".house-form, .house-view")) return;
   shownFor = house;
@@ -222,7 +222,7 @@ function draw() {
   const house = st.house;
   const edit = can(st, "house");
   const intro = `<div class="card house-intro">
-      <p class="lead">كيف بُني عنبرك ومن يشغّل كل جهاز. يعمل الوكيل حسب هذه الإجابات: الجهاز الذي يشغّله العامل بيده يصير مهمة للعامل، والجهاز غير الموجود لا يقترحه الوكيل أبداً.</p>
+      <p class="lead">كيف بُني عنبرك ومن يشغّل كل جهاز. يعمل المساعد حسب هذه الإجابات: الجهاز الذي يشغّله العامل بيده يصير مهمة للعامل، والجهاز غير الموجود لا يقترحه المساعد أبداً.</p>
       ${!house.configured ? `<div class="notice tone-warn">لم يُحفظ إعداد هذا العنبر بعد. القيم أدناه افتراضية.</div>` : ""}
       ${edit ? `<div><button type="button" class="btn" id="hsWizard">${icon("check")}أجب خطوة بخطوة</button></div>` : ""}
     </div>`;
@@ -260,7 +260,7 @@ function draw() {
       toast("حُفظت إعدادات العنبر", "ok");
       ctx.rerender();
     } catch (err) {
-      toast(err.message, "crit");
+      failToast(err);               // the answers stay on the page, still marked as not saved
     } finally { saving = false; btn.disabled = false; }
   });
   root.querySelector("#hsWizard")?.addEventListener("click", () => openWizard(st, ctx));
@@ -308,7 +308,7 @@ export function openWizard(state, context) {
       return `<div class="wiz-body wiz-welcome">
         <h2>لنضبط عنبرك</h2>
         ${where ? `<p class="wiz-where">${esc(where)}</p>` : ""}
-        <p class="lead">أسئلة قصيرة عن عنبرك: نوعه، والتدفئة، والتهوية، والماء. <b>ليعمل الوكيل حسب طريقة عنبرك.</b></p>
+        <p class="lead">أسئلة قصيرة عن عنبرك: نوعه، والتدفئة، والتهوية، والماء. <b>ليعمل المساعد حسب طريقة عنبرك.</b></p>
         <ul class="wiz-points"><li>سؤال واحد في كل شاشة، نحو دقيقتين.</li><li>يمكنك تغيير أي إجابة لاحقاً من «إعدادات العنبر».</li></ul>
       </div>
       <div class="wiz-nav"><button type="button" class="btn primary big-btn" data-go="next">ابدأ</button>
@@ -380,12 +380,13 @@ export function openWizard(state, context) {
       try {
         state.house = await api.saveHouse(tidy(p));
         close();
-        toast("حُفظ إعداد العنبر. سيعمل الوكيل حسبه من الآن.", "ok");
+        toast("حُفظ إعداد العنبر. سيعمل المساعد حسبه من الآن.", "ok");
         context.rerender();
       } catch (err) {
         const e = back.querySelector("#wizErr");
         e.hidden = false;
-        e.textContent = err.message;
+        e.textContent = errorText(err);   // the wizard stays open with every answer
+        failToast(err);
         btn.disabled = false;
       }
     }

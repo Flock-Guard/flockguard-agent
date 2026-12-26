@@ -12,18 +12,22 @@ from .plain import strip_pages
 from . import reference as ref
 from . import arabic as ar
 from .tg_format import bullets
+from . import farm_settings
 from . import flock_log
+from . import tg_commands
 from . import house
 from . import report
+from . import timeline as timeline_mod
 from .actions import WORKER_DEVICES, ActionRunner
 from .agent import Agent, OpenAICompatLLM
 from .bus import MqttBus, SimBus
 from .config import Config
 from .db import DB
 from .notify import ConsoleNotifier, TelegramNotifier
-from .safety import Context
+from .safety import CURTAIN_SMALL_STEP, Context
 from .tools import Toolbox
 from .weather import FixedWeather, OpenMeteo
+from .vision import FlockView
 
 log = logging.getLogger("flockguard")
 
@@ -66,20 +70,33 @@ class Gateway:
         self.weather = weather or (OpenMeteo(cfg.latitude, cfg.longitude) if cfg.bus == "mqtt" or cfg.llm_api_key
                                    else FixedWeather())
         self.bus.on_reading(self._store_reading)
+        # the top-view camera (camera branch): frames → a reading per section; nothing happens without frames
+        self.vision = FlockView(lambda: self.cfg.birds_per_section, still_min=cfg.camera_still_min)
+        if hasattr(self.bus, "on_camera"):
+            self.bus.on_camera(lambda sec, fr: sec in self.cfg.sections and self.vision.add(sec, fr))
         self._restore_device_state()
         self.profile = self._load_profile()
+        # the owner's «الإعدادات»: a flock started from the page and the report time win over the env
+        stored_start = self.db.get_setting(farm_settings.FLOCK_KEY)
+        if stored_start:
+            cfg.flock_start_date = str(stored_start)
+        farm_settings.apply_alerts(cfg, farm_settings.load_alerts(self.db, cfg))
         self.runner = ActionRunner(self.db, self.bus, self.notifier, self.context, cfg.approval_timeout_min)
         self.runner.on_expired = self.reassess_after_expiry
         self.runner.device_mode = lambda dev, sec: house.device_mode(self.profile, dev, sec)
         self._normal_since: dict[str, float] = {}   # section -> since when it reads normal
         self._reasked: dict[tuple, float] = {}       # (section, device) -> when a request for it last expired
+        self._still_asked: list[tuple] = []          # (section, x, y, when): still birds a worker was sent to
+        self._camera_asked: dict[str, float] = {}     # section -> when the agent was last asked about a camera sign
+        self._doubt_asked: dict[str, float] = {}
         self.tools = Toolbox(self.db, self.runner, self.weather, self.notifier, lambda: self.age_days(), cfg.sections,
                              target_provider=lambda: self.target_override(), birds=cfg.birds_per_section,
                              tank_capacity_l=cfg.tank_capacity_l, tank_low_fraction=cfg.tank_low_fraction,
                              latest_provider=lambda s: self.latest(s),
                              tank_map=cfg.tank_map(), house=self.house_facts(),
                              telegram=isinstance(self.notifier, TelegramNotifier),
-                             flock_log_provider=lambda: flock_log.summary(self))
+                             flock_log_provider=lambda: flock_log.summary(self), vision=self.vision,
+                             flock_add=lambda **kw: flock_log.add(self, **kw))
         if llm is None and cfg.llm_api_key:
             llm = OpenAICompatLLM(cfg.llm_base_url, cfg.llm_api_key, cfg.llm_model)
         self.agent = Agent(llm, self.tools, self.db) if llm else None
@@ -128,7 +145,9 @@ class Gateway:
         else:
             llm = {"state": "ok" if st["last_ok"] else "unknown",
                    "last_ok_s": round(now - st["last_ok"]) if st["last_ok"] else None}
-        return {"gateway": {"state": "ok", "time": now}, "bus": {"state": "ok" if bus_ok else "down",
+        # utc_offset_min: the farm's local time (the gateway's clock decides "today", the flock age and the
+        # report hour), so a phone in another time zone shows the farm's days and hours, not its own
+        return {"gateway": {"state": "ok", "time": now, "utc_offset_min": round(time.localtime(now).tm_gmtoff / 60)}, "bus": {"state": "ok" if bus_ok else "down",
                 "kind": "mqtt" if isinstance(self.bus, MqttBus) else "sim"},
                 "readings": {"state": readings, "newest_s": newest, "sections": secs},
                 "weather": weather, "llm": llm,
@@ -160,7 +179,7 @@ class Gateway:
         """The saved profile, else FG_HOUSE_PROFILE (a ready demo profile), else one built from the env."""
         base = house.default_profile(self.cfg)
         saved = self.db.get_setting(house.KEY)
-        configured = saved is not None
+        configured = saved is not None and saved.get("configured", True)
         if saved is None:
             seed = house.load_seed(house.seed_path())
             if seed is not None:
@@ -179,12 +198,14 @@ class Gateway:
     def _sections(self) -> list[str]:
         return [x.strip() for x in self.cfg.sections if x.strip()]
 
-    def save_profile(self, new: dict) -> dict:
-        """The owner's setup wizard / settings page. Raises house.ProfileError (Arabic) if a value is wrong."""
+    def save_profile(self, new: dict, setup: bool = True) -> dict:
+        """The owner's setup wizard / settings page. Raises house.ProfileError (Arabic) if a value is wrong.
+        setup=False: only a detail (a new flock's birds), so a house never set up still offers the wizard."""
+        configured = setup or bool(self.profile.get("configured"))
         cur = {k: v for k, v in self.profile.items() if k != "configured"}
         p = house.validate(new, cur, self._sections())
-        self.db.set_setting(house.KEY, p)
-        p["configured"] = True
+        self.db.set_setting(house.KEY, p if configured else {**p, "configured": False})
+        p["configured"] = configured
         house.apply(self.cfg, p)
         self.profile = p
         self.tools.house = self.house_facts()
@@ -193,6 +214,67 @@ class Gateway:
         self.tools.retune_tank()
         self.db.log("house_profile_saved", None, summary_ar=house.summary_ar(p))
         return p
+
+    # -- «الإعدادات»: the flock and the alerts ------------------------------------------------
+    def farm_settings(self) -> dict:
+        alerts = farm_settings.load_alerts(self.db, self.cfg)
+        tg = isinstance(self.notifier, TelegramNotifier)
+        return {
+            "flock": {"start_date": self.cfg.flock_start_date or None, "age_days": int(self.age_days()),
+                      "birds": int(self.profile.get("birds") or 0), "target_c": round(self.target_temp(), 1),
+                      "handbook_target_c": round(ref.target_temp(self.age_days()), 1),
+                      "owner_target": self.target_override() is not None,
+                      "finished": self.db.get_setting(farm_settings.FINISHED_KEY) or []},
+            "alerts": {**alerts,
+                       # only whether each part is set, never a token or a chat id
+                       "telegram": {"bot": bool(self.cfg.telegram_token), "owner": bool(self.cfg.owner_chat_id),
+                                    "worker": bool(self.cfg.worker_chat_id)},
+                       "approvals_via": "telegram" if tg else "dashboard",
+                       "approval_timeout_min": self.cfg.approval_timeout_min},
+        }
+
+    def start_flock(self, start_date, birds=None, correct: bool = False) -> dict:
+        """«بدء فوج جديد»: count the age from the chicks' arrival. Raises farm_settings.SettingsError.
+        correct=True («تصحيح التاريخ»): the same flock with its real arrival date; its entries and the
+        owner's target stay, and nothing is added to the past flocks."""
+        start = farm_settings.parse_start(start_date)
+        old = self.cfg.flock_start_date or None
+        correct = correct and bool(old)
+        old_birds = int(self.profile.get("birds") or 0)      # before the new flock's count replaces it
+        if start == old:
+            raise farm_settings.SettingsError("هذا هو تاريخ الفوج الحالي")
+        done = self.db.get_setting(farm_settings.FINISHED_KEY) or []
+        if any(f.get("id") == start for f in done):          # its id is its start date: never two flocks in one
+            raise farm_settings.SettingsError("يوجد فوج سابق بهذا التاريخ نفسه")
+        if birds not in (None, ""):
+            try:
+                self.save_profile({"birds": birds}, setup=False)
+            except house.ProfileError as e:
+                raise farm_settings.SettingsError(e.ar) from None
+        if correct:
+            self.db.move_flock_entries(old, start)
+        elif old:
+            done.append({"id": old, "start": old, "end": dt.date.today().isoformat(), "birds": old_birds})
+            self.db.set_setting(farm_settings.FINISHED_KEY, done[-farm_settings.KEEP:])
+        self.cfg.flock_start_date = start
+        self.db.set_setting(farm_settings.FLOCK_KEY, start)
+        had = self.target_override()
+        if correct:
+            had = None
+        if had is not None:                     # an owner target belonged to the old flock
+            self.db.set_setting("target_temp_c", None)
+        self.db.log("flock_corrected" if correct else "flock_started", None, start_date=start, previous=old, age_days=int(self.age_days()),
+                    birds=int(self.profile.get("birds") or 0), target=round(self.target_temp(), 1),
+                    cleared_override=had)
+        return self.farm_settings()
+
+    def save_alerts(self, new: dict) -> dict:
+        cur = farm_settings.load_alerts(self.db, self.cfg)
+        a = farm_settings.validate_alerts(new, cur)
+        self.db.set_setting(farm_settings.ALERTS_KEY, a)
+        farm_settings.apply_alerts(self.cfg, a)
+        self.db.log("alerts_saved", None, report_on=a["report_on"], report_hour=a["report_hour"])
+        return self.farm_settings()
 
     def house_facts(self) -> list[str]:
         """What the agent is told about this house: the owner's profile, then the layout facts from env."""
@@ -304,7 +386,7 @@ class Gateway:
                 return False
             if temp >= t + c.purge_rise_c:
                 res = self._purge_cmd(s, "curtain", c.purge_open_pct,
-                                      f"تهوية الرطوبة: الرطوبة {rh:.0f}% فوق {hi:g}%، والعنبر {temp:.1f} °م فيه مخزون حراري، فتح النوافذ إلى {c.purge_open_pct:g}%")
+                                      f"تهوية الرطوبة: الرطوبة {rh:.0f}% {'فوق' if rh > hi else 'قريبة من'} الحد {hi:g}%، والعنبر {temp:.1f} °م فيه مخزون حراري، فتح النوافذ إلى {c.purge_open_pct:g}%")
                 if str(res.get("status", "")) in ("done", "executing"):
                     st.update(phase="vent", since=now)
                 else:
@@ -389,6 +471,44 @@ class Gateway:
                     status=res.get("status"), reasons_ar=res.get("reasons_ar"))
         return {"section": s, "level": "hold", "result": {"status": res.get("status"), "heater": new}}
 
+    def close_step(self, s: str) -> dict | None:
+        """A cold section with good air and open windows: close them one small step (no agent run).
+        Found on the server on 23 Dec: the agent opened the windows to 25-50 % for ammonia, then reached its
+        daily run cap; the ammonia fell to 2-5 ppm but nobody closed them, and with the stoves at their top
+        level the house went down to 18.5 °C (target 24.4). Small steps (category A in the rules), each given
+        FG_HOLD_STEP_MIN to act, and only while ammonia and CO2 are known and well under their limits."""
+        c = self.cfg
+        if not c.cold_close or house.device_mode(self.profile, "curtain", s) != "auto":
+            return None
+        r = self.latest(s)
+        if not r or not r.get("ok", True) or r.get("stale_min") or \
+                any(r.get(k) is None for k in ("temp", "nh3", "co2")):
+            return None
+        temp, t = r["temp"], self.target_temp()
+        if temp >= t - ref.TEMP_BAND or r["nh3"] > c.close_nh3_ppm or r["co2"] > ref.CO2_IDEAL_PPM:
+            return None
+        cur = self.bus.device_state(s).get("curtain")
+        if cur is None or float(cur) <= c.purge_close_pct:
+            return None
+        out = (self.weather.now() or {}).get("temp")
+        if out is not None and out >= temp:
+            return None                              # warmer outside: the open windows are warming the house
+        now, hour = time.time(), 3600 / c.time_scale
+        moves = [a for a in self.db.recent_actions(s, now - hour) if a["device"] == "curtain"]
+        if any(str(a.get("status", "")).startswith("device_") for a in moves):
+            return None                              # the windows refused or didn't answer: no retrying
+        if any(a["ts"] >= now - c.hold_step_min * 60 / c.time_scale for a in moves):
+            return None                              # the last change (ours or the agent's) is still acting
+        cur = float(cur)
+        new = max(c.purge_close_pct, cur - CURTAIN_SMALL_STEP)
+        reason = (f"القسم {s} بارد ({temp:.1f} °م والمستهدف {t:.1f} °م) والهواء جيد (الأمونيا {r['nh3']:g} ppm): "
+                  f"إغلاق النوافذ من {cur:g}% إلى {new:g}%")
+        res = self.runner.propose({"section": s, "device": "curtain", "value": new, "reason": reason,
+                                   "source": "hold"})
+        self.db.log("window_close", s, temp=round(temp, 1), target=round(t, 1), nh3=r["nh3"], window_from=cur,
+                    window_to=new, status=res.get("status"), reasons_ar=res.get("reasons_ar"))
+        return {"section": s, "level": "hold", "result": {"status": res.get("status"), "curtain": new}}
+
     # -- goals ----------------------------------------------------------------
     # -- agent only while someone watches (FG_AGENT_NEEDS_VIEWER) --------------------
     def saw_viewer(self) -> None:
@@ -410,8 +530,12 @@ class Gateway:
         refusing, a run cap) the answer says so with "unavailable": True, and the monitor
         falls back to safe steps in a critical state; nothing here raises."""
         if self.agent is None:
-            return {"answer": "no language model configured (set FG_LLM_API_KEY)", "trace": [], "unavailable": True}
-        if source == "monitor" and not self.watched():
+            if source != "monitor":     # a person asked: keep the question, so the chat shows it with the reason
+                self.db.log("goal_received", None, goal=goal, source=source)
+                self.db.log("agent_unavailable", None, source=source, error="no_model", goal=goal[:200])
+            return {"answer": "no language model configured (set FG_LLM_API_KEY)", "trace": [], "unavailable": True,
+                    "answer_ar": "المساعد غير مفعّل على هذه المدجنة. التحكم بالحرارة والإنذارات يعمل كالمعتاد."}
+        if source in ("monitor", "camera") and not self.watched():
             self._note_idle([])
             return {"answer": "the agent waits for an open page (FG_AGENT_NEEDS_VIEWER)", "trace": [],
                     "unavailable": True, "idle": True}
@@ -501,11 +625,87 @@ class Gateway:
             out.append({"section": s, "water": w, "result": self.run_goal(goal, source="monitor")})
         return out
 
+    def check_camera(self, now: float | None = None) -> list[dict]:
+        """The top-view camera (camera branch). It never moves equipment by itself:
+        - a bird that hasn't moved for FG_CAMERA_STILL_MIN: one worker task to check it (through the rules,
+          like any task), the owner told; the same spot is not asked about again for 6 house hours;
+        - section comparison: the chicks left a section for its neighbours while its thermometer reads warmer than
+          theirs with less heat (`FlockView.sensor_doubt`): one worker task to check that thermometer by hand,
+          owner told, not again for 6 house hours (event `camera_sensor_doubt`);
+        - chicks huddled under the camera (confirmed) while the sensor doesn't read cold: the agent is asked to
+          look (source "camera", only while watched, like the monitor), at most once an hour per section;
+          when the sensors already read cold the usual monitor handles it."""
+        if not self.vision.enabled:
+            return []
+        now = time.time() if now is None else now
+        hour = 3600 / self.cfg.time_scale
+        out = []
+        temps = {s: (self.latest(s) or {}).get("temp") for s in self.cfg.sections}
+        heaters = {s: (self.bus.device_state(s) or {}).get("heater") for s in self.cfg.sections}
+        for s in self.cfg.sections:
+            d = self.vision.sensor_doubt(s, now, 20 * 60 / self.cfg.time_scale, temps, heaters, self.target_temp())
+            if d and now - self._doubt_asked.get(s, -1e18) >= 6 * hour:
+                self._doubt_asked[s] = now
+                nb = "، ".join(f"القسم {n} {t:.1f}°" for n, t in d["neighbours"].items())
+                task = (f"القسم {s}: حساس الحرارة يقرأ {d['temp']:.1f}° وهو أدفأ من جيرانه ({nb}) مع أن دفايته أخفض، "
+                        f"والكاميرا ترى الصيصان تركت القسم {s} إلى جيرانه. قِس الحرارة بميزان حرارة يدوي عند مستوى "
+                        f"الصيصان في القسم {s}، وتحقّق من حساسه (مكانه، سلكه، قربه من الدفاية).")
+                res = self.runner.propose({"section": s, "device": "worker_task", "value": task, "source": "camera",
+                                           "reason": f"مقارنة الأقسام: القسم {s} أدفأ بحرارة أقل والصيصان تركته",
+                                           "expected_effect": "نعرف إن كان حساس الحرارة يقرأ خطأ قبل أن تبرد الصيصان"})
+                self.db.log("camera_sensor_doubt", s, status=res.get("status"), **{k: v for k, v in d.items() if k != "section"})
+                self.notifier.send(f"📷 **الكاميرا · القسم {s}**\nحساس الحرارة قد يقرأ خطأ: يقرأ {d['temp']:.1f}° "
+                                   f"وهو أدفأ من جيرانه بدفاية أخفض، والصيصان تركت القسم. أُرسلت مهمة للعامل ليقيس بيده.",
+                                   to="owner")
+                out.append({"section": s, "sensor_doubt": d, "result": res})
+        for s in self.cfg.sections:
+            r = self.vision.reading(s, now)
+            if not r["frames"] or r["stale"]:
+                continue
+            stove = (self.vision.latest(s) or {}).get("stove")
+            for spot in r["still"]:
+                old = [t for t in self._still_asked
+                       if t[0] == s and abs(t[1] - spot["x"]) < 0.3 and abs(t[2] - spot["y"]) < 0.3 and now - t[3] < 6 * hour]
+                if old:
+                    continue
+                self._still_asked.append((s, spot["x"], spot["y"], now))
+                where = ""
+                if stove:
+                    d = ((spot["x"] - stove[0]) ** 2 + (spot["y"] - stove[1]) ** 2) ** 0.5
+                    where = "بجانب الدفاية" if d < 1 else f"على بعد نحو {d:.0f} م من الدفاية"
+                task = (f"في القسم {s} طير لم يتحرّك منذ {spot['still_min']} دقيقة {where} (تحت الكاميرا). "
+                        "افحصه، وإن كان نافقاً فأزله وسجّله في «سجل الفوج».")
+                res = self.runner.propose({"section": s, "device": "worker_task", "value": task, "source": "camera",
+                                           "reason": f"الكاميرا: طير لم يتحرّك منذ {spot['still_min']} دقيقة",
+                                           "expected_effect": "يعرف العامل حال الطير ويسجّله إن نفق"})
+                self.db.log("camera_still", s, still_min=spot["still_min"], x=spot["x"], y=spot["y"],
+                            status=res.get("status"))
+                self.notifier.send(f"📷 **الكاميرا · القسم {s}**\nطير لم يتحرّك منذ {spot['still_min']} دقيقة. "
+                                   "أُرسلت مهمة للعامل لفحصه.", to="owner")
+                out.append({"section": s, "still": spot, "result": res})
+            if r["sign"] == "cold" and r["confirmed"]:
+                level = ref.classify_state(self.latest(s) or {}, self.age_days(), self.target_temp())[0] if self.latest(s) else None
+                if level in ("cold", "critical", "fault", None) or now - self._camera_asked.get(s, -1e18) < hour:
+                    continue
+                if not self.watched():
+                    self._note_idle([s])
+                    continue
+                self._camera_asked[s] = now
+                rd = self.latest(s) or {}
+                goal = (f"Camera observation, section {s}: the chicks under the camera are huddled, about {r['nn_m']} m apart "
+                        f"({r['seen']:g} birds seen where {r['expected_if_even']:g} would be if spread evenly; confirmed "
+                        f"over 3 frames). The section sensor reads {rd.get('temp')} °C (target {self.target_temp():.1f} °C), "
+                        f"so the sensors don't show cold. The camera sees only part of the section around the stove. "
+                        f"Decide what to do.")
+                self.db.log("camera_sign", s, sign="cold", seen=r["seen"], expected=r["expected_if_even"], level=level)
+                out.append({"section": s, "sign": "cold", "result": self.run_goal(goal, source="camera")})
+        return out
+
     # -- monitoring loop (works without the chat interface) -------------------
     def monitor_once(self) -> list[dict]:
         self.bus.tick(self.cfg.monitor_period_s / 60)
         self.runner.expire_due()
-        for job in (self.backup_if_due, self.daily_report_if_due, self.check_water):
+        for job in (self.backup_if_due, self.daily_report_if_due, self.check_water, self.check_camera):
             try:
                 job()
             except Exception:
@@ -526,6 +726,10 @@ class Gateway:
                     self.hold_step(s)              # logged as a "hold_step" event, not an agent run
                 except Exception:
                     log.exception("hold step failed for section %s", s)
+                try:
+                    self.close_step(s)             # logged as a "window_close" event, not an agent run
+                except Exception:
+                    log.exception("closing the windows failed for section %s", s)
             reading = self.latest(s)
             level, problems = ref.classify_state(reading, self.age_days(), self.target_override())
             problems_ar = ref.classify_state(reading, self.age_days(), self.target_override(), lang="ar")[1]
@@ -634,7 +838,8 @@ class Gateway:
 
     def start(self) -> None:
         self.notifier.start(self.runner.decide, on_goal=lambda text: self.run_goal(text, source="telegram"),
-                            on_flock=lambda text, role: flock_log.handle_text(self, text, role))
+                            on_flock=lambda text, role: flock_log.handle_text(self, text, role),
+                            on_command=lambda text, role: tg_commands.handle(self, text, role))
 
         if hasattr(self.bus, "heartbeat"):
             def beat():
@@ -664,6 +869,9 @@ try:  # request bodies for the HTTP API (module level so FastAPI can resolve the
 
     class Goal(BaseModel):
         goal: str
+        # "worker": a report relayed from the farm worker (the sim worker sends it). It stays out of the
+        # owner's chat and uses the automatic run budget. Anything else is the owner's goal.
+        source: str | None = None
 
     class Decision(BaseModel):
         approve: bool
@@ -680,6 +888,15 @@ try:  # request bodies for the HTTP API (module level so FastAPI can resolve the
         source: str = "dashboard"
         weights: list[float] | None = None     # kind "weight": each bird of the sample, in grams
         client_id: str | None = None           # made by the phone: the same entry sent twice is stored once
+
+    class FlockIn(BaseModel):
+        start_date: str
+        birds: int | None = None
+        correct: bool = False      # the same flock, its arrival date was entered wrong
+
+    class AlertsIn(BaseModel):
+        report_on: bool | None = None
+        report_hour: int | None = None
 
     class HouseIn(BaseModel):
         profile: dict
@@ -732,7 +949,7 @@ def create_api(gw: Gateway):
             raise HTTPException(422, "الهدف فارغ: اكتب ما تريده من الوكيل، مثلاً «قيّم حالة العنبر».")
         if len(text) > MAX_GOAL_CHARS:
             raise HTTPException(422, f"الهدف طويل جداً ({len(text)} حرف، الحد {MAX_GOAL_CHARS}). اختصره.")
-        return gw.run_goal(text)
+        return gw.run_goal(text, source="worker" if g.source == "worker" else "owner")
 
     @api.get("/actions")
     def actions():
@@ -759,6 +976,16 @@ def create_api(gw: Gateway):
             raise HTTPException(out["code"], out["message"])
         return {"id": action_id, "status": "done"}
 
+    @api.get("/timeline")
+    def get_timeline(hours: float = 24):
+        """Each section's last hours as coloured stretches with a marker for everything done (the home page's day bar)."""
+        return timeline_mod.timeline(gw, hours)
+
+    @api.get("/goals/chat")
+    def goal_chat(limit: int = 10):
+        """The goals people sent, with the agent's steps and answer (or why it could not answer): the chat on the home page."""
+        return timeline_mod.goal_chat(gw, max(1, min(limit, 30)))
+
     @api.get("/impact")
     def impact(days: int = 14):
         """The impact measures per day for the dashboard's «الأثر» page (only what was measured or entered)."""
@@ -781,6 +1008,25 @@ def create_api(gw: Gateway):
         p = dict(gw.profile)
         return {"configured": p.pop("configured", False), "sections": gw._sections(), "profile": p,
                 "summary_ar": house.summary_ar(p)}
+
+    @api.get("/settings")
+    def settings_get():
+        """The owner's «الإعدادات»: the current flock (and finished ones) and how alerts go out."""
+        return gw.farm_settings()
+
+    @api.post("/settings/flock", dependencies=[Depends(need_token)])
+    def settings_flock(f: FlockIn):
+        try:
+            return gw.start_flock(f.start_date, f.birds, f.correct)
+        except farm_settings.SettingsError as e:
+            raise HTTPException(422, e.ar)
+
+    @api.post("/settings/alerts", dependencies=[Depends(need_token)])
+    def settings_alerts(a: AlertsIn):
+        try:
+            return gw.save_alerts({k: v for k, v in a.model_dump().items() if v is not None})
+        except farm_settings.SettingsError as e:
+            raise HTTPException(422, e.ar)
 
     @api.post("/house", dependencies=[Depends(need_token)])
     def house_post(h: HouseIn):
@@ -873,6 +1119,23 @@ def create_api(gw: Gateway):
                     "tank_capacity_l": gw.cfg.tank_capacity_l, "tank_low_fraction": gw.cfg.tank_low_fraction}
         return {**ref.guidance(gw.age_days(), gw.target_override()),
                 "tank_capacity_l": gw.cfg.tank_capacity_l, "tank_low_fraction": gw.cfg.tank_low_fraction}
+
+    @api.get("/camera")
+    def camera():
+        """The top-view camera's reading per section (camera branch); enabled = frames have arrived."""
+        return {"enabled": gw.vision.enabled, "sections": gw.vision.readings(gw.cfg.sections)}
+
+    @api.get("/camera/{section}/frame")
+    def camera_frame(section: str):
+        """The last frame as the camera sent it (detected birds, no image), for drawing the view."""
+        if section not in gw.cfg.sections:
+            raise HTTPException(404, f"unknown section {section}")
+        f = gw.vision.latest(section)
+        if not f:
+            raise HTTPException(404, "no camera frames for this section")
+        x0, y0, x1, y1 = f["box"]
+        return {"section": section, "t": f["t"], "view": {"x0": x0, "y0": y0, "x1": x1, "y1": y1},
+                "stove": f["stove"], "birds": f["birds"]}
 
     @api.get("/water")
     def water(section: str | None = None):

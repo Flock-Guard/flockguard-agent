@@ -22,7 +22,7 @@ Who may do what (checked here on every request, not only by the page):
 
 Writes to a house's gateway (POST), by role:
 
-    /approvals/<id>, /goals, /house, /flock/entries/<id>/delete      owner, admin
+    /approvals/<id>, /goals, /house, /settings/flock|alerts, /flock/entries/<id>/delete   owner, admin
     /flock/entries (worker: kinds mortality and weight only), /actions/<id>/done   owner, admin, worker
 """
 from __future__ import annotations
@@ -37,20 +37,52 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler
+from .static import allowed as static_allowed
 from pathlib import Path
 
 from .db import ROLE_AR, PortalDB, PortalError, new_password, not_found
 
 COOKIE = "fg_session"
 GATEWAY_API = ("/readings", "/guidance", "/water", "/goals", "/actions", "/approvals", "/events", "/report",
-               "/weather", "/db", "/llm/usage", "/flock", "/house", "/health", "/demo/reset", "/impact")
+               "/weather", "/db", "/llm/usage", "/flock", "/house", "/health", "/demo/reset", "/impact", "/timeline",
+               "/settings", "/camera")
 # POSTs forwarded to a gateway, by who may send them (anything else is 404)
-OWNER_WRITES = re.compile(r"^/(approvals/[^/]+|goals|house|flock/entries/\d+/delete)$")
+OWNER_WRITES = re.compile(r"^/(approvals/[^/]+|goals|house|settings/(?:flock|alerts)|flock/entries/\d+/delete)$")
 STAFF_WRITES = re.compile(r"^/(flock/entries|actions/\d+/done)$")      # the worker too
 ADMIN_WRITES = re.compile(r"^/demo/reset$")     # «إعادة العرض»: the platform admin only (others get 404)
 WORKER_KINDS = {"mortality", "weight"}                                  # what a worker enters in the flock log
 HOUSE_PATH = re.compile(r"^/farms/h(\d+)(/[^?#]*)(\?.*)?$")
 FAILS_MAX, FAILS_WINDOW_S = 8, 15 * 60          # sign-in attempts per address and name
+SIGNUPS_MAX, SIGNUPS_WINDOW_S = 3, 60 * 60      # access requests per address
+PHONE_RE = re.compile(r"^\+?[0-9]{6,16}$")
+_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def _phone(v) -> str:
+    """One way to write a number: Arabic-Indic digits become 0-9, spaces and dashes go
+    («+963 991-234 567» and «+٩٦٣٩٩١٢٣٤٥٦٧» are the same phone)."""
+    s = str(v or "").translate(_DIGITS)
+    return re.sub(r"[\s\-().]", "", s)[:20]
+
+
+def device_name(ua: str) -> str:
+    """«Chrome على Android» from a User-Agent, for «الأجهزة التي سجّلت منها» (no version, no details)."""
+    ua = ua or ""
+    os_ = ("Android" if "Android" in ua else "iPhone" if "iPhone" in ua else "iPad" if "iPad" in ua
+           else "Windows" if "Windows" in ua else "Mac" if "Macintosh" in ua else "Linux" if "Linux" in ua else "")
+    br = ("Edge" if "Edg/" in ua else "Samsung Internet" if "SamsungBrowser" in ua else "Firefox" if "Firefox" in ua
+          else "Chrome" if "Chrome" in ua else "Safari" if "Safari" in ua else "")
+    if br and os_:
+        return f"{br} على {os_}"
+    return br or os_ or "جهاز غير معروف"
+
+
+def _clean(v, n: int) -> str:
+    return " ".join(str(v or "").split())[:n]
+
+
+# how the gateway's report starts its AI usage line (report.py); the second is an older gateway's
+AI_LINES = ("المساعد الذكي:", "الذكاء الاصطناعي:")
 
 
 def _without_ai(path: str, data: bytes) -> bytes:
@@ -63,7 +95,7 @@ def _without_ai(path: str, data: bytes) -> bytes:
         if isinstance(doc.get("data"), dict):
             doc["data"].pop("llm", None)
         if isinstance(doc.get("text"), str):
-            doc["text"] = "\n".join(l for l in doc["text"].split("\n") if not l.startswith("الذكاء الاصطناعي:"))
+            doc["text"] = "\n".join(l for l in doc["text"].split("\n") if not l.startswith(AI_LINES))
     elif path == "/events" and isinstance(doc, list):
         doc = [e for e in doc if not (isinstance(e, dict) and e.get("kind") == "llm_usage")]
     else:
@@ -86,7 +118,7 @@ def _online(gateway: str) -> bool:
 def public_user(u: dict, db: PortalDB) -> dict:
     cust = db.one("SELECT id, name FROM customers WHERE id = ?", (u["customer_id"],)) if u["customer_id"] else None
     return {"id": u["id"], "username": u["username"], "name": u["name"], "role": u["role"], "role_ar": ROLE_AR[u["role"]],
-            "customer": cust, "must_change": bool(u["must_change"]),
+            "phone": u.get("phone") or "", "customer": cust, "must_change": bool(u["must_change"]),
             "can": {"approve": u["role"] in ("owner", "admin"), "goals": u["role"] in ("owner", "admin"),
                     "house": u["role"] in ("owner", "admin"), "log": True, "done": True,
                     "team": u["role"] in ("owner", "admin"), "admin": u["role"] == "admin"}}
@@ -126,7 +158,9 @@ class PortalHandler(SimpleHTTPRequestHandler):
         self.wfile.write(data)
 
     def _err(self, e: PortalError):
-        self._send(e.status, {"detail": e.message})
+        # X-FG-Session: none tells the page that the session itself ended (sign in again); a 401/403 the
+        # gateway sends back through _forward has no such header, and the page shows it as an error
+        self._send(e.status, {"detail": e.message}, headers={"X-FG-Session": "none"} if getattr(e, "session", False) else None)
 
     def _token(self) -> str | None:
         c = SimpleCookie(self.headers.get("Cookie") or "")
@@ -135,7 +169,9 @@ class PortalHandler(SimpleHTTPRequestHandler):
     def _user(self) -> dict:
         u = self.db.session_user(self._token())
         if not u:
-            raise PortalError(401, "سجّل الدخول")
+            e = PortalError(401, "سجّل الدخول")
+            e.session = True
+            raise e
         return u
 
     def _body(self) -> dict:
@@ -146,9 +182,16 @@ class PortalHandler(SimpleHTTPRequestHandler):
         try:
             data = json.loads(raw or b"{}")
         except ValueError:
-            raise PortalError(400, "JSON غير صالح")
+            raise PortalError(400, "تعذّرت قراءة الطلب، حدّث الصفحة وحاول مجدداً")
         if not isinstance(data, dict):
-            raise PortalError(400, "JSON غير صالح")
+            raise PortalError(400, "تعذّرت قراءة الطلب، حدّث الصفحة وحاول مجدداً")
+        for k, v in data.items():                # no field is a novel: names 80, notes 500 (audit, 22 Dec)
+            if isinstance(v, str) and len(v) > (500 if k in ("note", "reason") else 200):
+                raise PortalError(400, "النص طويل جداً")
+            if isinstance(v, dict):
+                for v2 in v.values():
+                    if isinstance(v2, str) and len(v2) > 200:
+                        raise PortalError(400, "النص طويل جداً")
         return data
 
     def _same_origin(self) -> None:
@@ -182,7 +225,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
         if not self._api:
             if method != "GET":
                 return self.send_error(405)
-            if path in ("/docs", "/openapi.json"):
+            if not static_allowed(path):        # only the app's own files, never code, tests or the database
                 return self.send_error(404)
             return super().do_GET()
         try:
@@ -192,6 +235,8 @@ class PortalHandler(SimpleHTTPRequestHandler):
                 return self._login()
             if path == "/api/logout" and method == "POST":
                 return self._logout()
+            if path == "/api/signup" and method == "POST":
+                return self._signup()
             user = self._user()
             if user["must_change"] and path not in ("/api/me", "/api/me/password"):
                 raise PortalError(403, "غيّر كلمة السر المؤقتة أولاً")
@@ -199,6 +244,8 @@ class PortalHandler(SimpleHTTPRequestHandler):
                 return self._send(200, public_user(user, self.db))
             if path == "/api/me/password" and method == "POST":
                 return self._my_password(user)
+            if path.startswith("/api/me"):
+                return self._me(user, method, path)
             if path == "/farms" and method == "GET":
                 return self._houses(user)
             m = HOUSE_PATH.match(self.path)
@@ -228,7 +275,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
             self.fails[key] = recent
             if len(recent) >= FAILS_MAX:
                 raise PortalError(429, "محاولات كثيرة، حاول مجدداً بعد ربع ساعة")
-        got = self.db.login(b.get("username", ""), b.get("password", ""))
+        got = self.db.login(b.get("username", ""), b.get("password", ""), device_name(self.headers.get("User-Agent")))
         if not got:
             with self.fails_lock:
                 self.fails.setdefault(key, []).append(now)
@@ -263,6 +310,80 @@ class PortalHandler(SimpleHTTPRequestHandler):
                     (user["id"], __import__("hashlib").sha256(token.encode()).hexdigest()))
         self.db.log(user, user["customer_id"], "password.changed")
         self._send(200, public_user(self.db.session_user(token), self.db))
+
+    # ---------- «اطلب حساباً»: a farmer asks, the platform admin decides ----------
+    def _signup(self):
+        b = self._body()
+        if b.get("website"):                     # a hidden field people never fill: a bot
+            return self._send(200, {"ok": True})
+        now = time.time()
+        key = f"signup|{self.client_address[0]}"
+        with self.fails_lock:                    # stored requests per address (a typo doesn't count)
+            recent = [t for t in self.fails.get(key, []) if now - t < SIGNUPS_WINDOW_S]
+            self.fails[key] = recent
+            if len(recent) >= SIGNUPS_MAX:
+                raise PortalError(429, "أُرسلت طلبات كثيرة من هذا الجهاز، حاول بعد ساعة")
+        name, phone = _clean(b.get("name"), 80), _phone(b.get("phone"))
+        if len(name) < 2:
+            raise PortalError(400, "اكتب اسمك")
+        if not PHONE_RE.fullmatch(phone):
+            raise PortalError(400, "اكتب رقم هاتف صحيحاً (أرقام فقط، ويمكن أن يبدأ بـ +)")
+        house_type = b.get("house_type") if b.get("house_type") in ("open", "closed") else ""
+        birds = b.get("birds")
+        if birds not in (None, ""):
+            try:
+                birds = int(birds)
+            except (TypeError, ValueError):
+                raise PortalError(400, "عدد الطيور رقم") from None
+            if not 50 <= birds <= 500_000:
+                raise PortalError(400, "عدد الطيور بين 50 و500000")
+        else:
+            birds = None
+        if self.db.one("SELECT id FROM signup_requests WHERE phone = ? AND status = 'pending'", (phone,)):
+            raise PortalError(409, "وصلنا طلب بهذا الرقم، وسنتواصل معك قريباً")
+        rid = self.db.run("INSERT INTO signup_requests (ts, name, phone, area, house_type, birds, note) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                          (now, name, phone, _clean(b.get("area"), 80), house_type, birds, _clean(b.get("note"), 300)))
+        with self.fails_lock:
+            self.fails.setdefault(key, []).append(now)
+        self.db.log(None, None, "signup.requested", {"request": rid})
+        self._send(201, {"ok": True})
+
+    # ---------- «حسابي»: my profile, my devices, what I did ----------
+    def _me(self, user, method, path):
+        db = self.db
+        if path == "/api/me" and method == "POST":
+            b = self._body()
+            if "name" in b:
+                name = _clean(b["name"], 80)
+                if len(name) < 2:
+                    raise PortalError(400, "اكتب الاسم")
+                db.run("UPDATE users SET name = ? WHERE id = ?", (name, user["id"]))
+            if "phone" in b:
+                phone = _phone(b["phone"])
+                if phone and not PHONE_RE.fullmatch(phone):
+                    raise PortalError(400, "اكتب رقم هاتف صحيحاً (أرقام فقط، ويمكن أن يبدأ بـ +)")
+                db.run("UPDATE users SET phone = ? WHERE id = ?", (phone, user["id"]))
+            db.log(user, user["customer_id"], "profile.changed", {k: True for k in ("name", "phone") if k in b})
+            return self._send(200, public_user(db.session_user(self._token()), db))
+        if path == "/api/me/sessions" and method == "GET":
+            return self._send(200, [{**r, "current": r["id"] == user["session_id"]} for r in db.sessions_of(user["id"])])
+        if path == "/api/me/sessions/end-others" and method == "POST":
+            n = db.run("DELETE FROM sessions WHERE user_id = ? AND rowid != ?", (user["id"], user["session_id"]))
+            db.log(user, user["customer_id"], "sessions.ended", {"others": True})
+            return self._send(200, {"ok": True})
+        m = re.fullmatch(r"/api/me/sessions/(\d+)/end", path)
+        if m and method == "POST":
+            sid = int(m.group(1))
+            if sid == user["session_id"]:
+                raise PortalError(400, "لإنهاء هذا الجهاز اضغط «خروج»")
+            if not db.end_session(user["id"], sid):
+                raise not_found()
+            db.log(user, user["customer_id"], "sessions.ended", {"session": sid})
+            return self._send(200, {"ok": True})
+        if path == "/api/me/activity" and method == "GET":
+            rows = db.q("SELECT ts, action, detail FROM audit WHERE user_id = ? ORDER BY id DESC LIMIT 50", (user["id"],))
+            return self._send(200, rows)
+        raise not_found()
 
     # ---------- houses and the gateway ----------
     def _is_online(self, gateway: str) -> bool:
@@ -303,7 +424,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
                     raise PortalError(403, "التسجيل من صلاحية المالك والعامل")
             elif OWNER_WRITES.match(path):
                 if user["role"] not in ("owner", "admin"):
-                    raise PortalError(403, ("تغيير إعدادات العنبر من صلاحية المالك فقط" if path == "/house"
+                    raise PortalError(403, ("تغيير إعدادات العنبر من صلاحية المالك فقط" if path == "/house" or path.startswith("/settings")
                                             else "الموافقة وإرسال الأهداف من صلاحية المالك فقط") if user["role"] == "worker"
                                       else "الكتابة من صلاحية المالك")
             else:
@@ -312,6 +433,12 @@ class PortalHandler(SimpleHTTPRequestHandler):
             raise not_found()
         if path.startswith("/llm") and user["role"] != "admin":
             raise not_found()   # AI usage and cost are for the platform admin only
+        if (path == "/goals" or path.startswith("/goals/")) and user["role"] not in ("owner", "admin"):
+            raise not_found()   # the goal chat is the owner's: a worker neither sends nor reads it
+        if path.startswith("/goals/") and method != "GET":
+            raise not_found()   # the goal chat is the owner's (workers don't send goals)
+        if path.startswith("/settings") and user["role"] not in ("owner", "admin"):
+            raise not_found()   # «الإعدادات» is the owner's page
         if path == "/impact" and user["role"] not in ("owner", "admin"):
             raise not_found()   # «الأثر» is the owner's page (and the judges' admin account)
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) if method == "POST" else None
@@ -351,12 +478,13 @@ class PortalHandler(SimpleHTTPRequestHandler):
             status, ctype, data, date = e.code, e.headers.get("Content-Type"), e.read(), e.headers.get("Date")
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             status, ctype, date = 502, "application/json", None
-            data = json.dumps({"detail": f"البوابة غير متصلة ({type(e).__name__})"}, ensure_ascii=False).encode()
+            data = json.dumps({"detail": "لا اتصال بجهاز المدجنة الآن"}, ensure_ascii=False).encode()
         if method == "GET" and status == 200 and user["role"] != "admin":
             data = _without_ai(path, data)
         if method == "POST":
             what = ("approval.decided" if path.startswith("/approvals/") else "goal.sent" if path == "/goals"
                     else "house.saved" if path == "/house" else "task.done" if path.startswith("/actions/")
+                    else "flock.started" if path == "/settings/flock" else "alerts.saved" if path == "/settings/alerts"
                     else "demo.reset" if path == "/demo/reset"
                     else "flock.entry" if flock_entry else "flock.deleted")
             self.db.log(user, h["customer_id"], what, {"house": h["id"], "path": path, "status": status})
@@ -399,7 +527,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
                 if "name" in b:
                     if not str(b["name"]).strip():
                         raise PortalError(400, "اكتب الاسم")
-                    self.db.run("UPDATE users SET name = ? WHERE id = ?", (str(b["name"]).strip(), uid))
+                    self.db.run("UPDATE users SET name = ? WHERE id = ?", (_clean(b["name"], 80), uid))
                 if "role" in b and b["role"] != target["role"]:
                     if b["role"] not in ("owner", "worker"):
                         raise PortalError(400, "الدور: مالك أو عامل")
@@ -433,6 +561,37 @@ class PortalHandler(SimpleHTTPRequestHandler):
             return self._send(200, out)
         raise not_found()
 
+    def _decide_request(self, user, rid: int):
+        """approve: a customer (the farmer's name), a farm (his area), and his owner account with a temporary
+        password the admin hands over; the house is added once a device is installed. reject: kept with the reason."""
+        db, b = self.db, self._body()
+        r = db.one("SELECT * FROM signup_requests WHERE id = ?", (rid,))
+        if not r:
+            raise not_found()
+        if r["status"] != "pending":
+            raise PortalError(409, "قُرّر هذا الطلب من قبل")
+        if b.get("action") == "reject":
+            db.run("UPDATE signup_requests SET status = 'rejected', decided_by = ?, decided_at = ?, reason = ? WHERE id = ?",
+                   (user["id"], time.time(), _clean(b.get("reason"), 200), rid))
+            db.log(user, None, "signup.rejected", {"request": rid})
+            return self._send(200, {"ok": True})
+        if b.get("action") != "approve":
+            raise PortalError(400, "اختر: قبول أو رفض")
+        pw = new_password()
+        farm = _clean(b.get("farm_name"), 80) or (f"مزرعة {r['area']}" if r["area"] else "المزرعة")
+        with db.tx():
+            cid = db.run("INSERT INTO customers (name, phone, note, created) VALUES (?, ?, ?, ?)",
+                         (_clean(b.get("customer_name"), 80) or r["name"], r["phone"],
+                          f"من طلب حساب #{rid}" + (f" · {r['note']}" if r["note"] else ""), time.time()))
+            db.run("INSERT INTO farms (customer_id, name, location, created) VALUES (?, ?, ?, ?)",
+                   (cid, farm, r["area"], time.time()))
+            uid = db.create_user(b.get("username", ""), r["name"], "owner", cid, pw)
+            db.run("UPDATE users SET phone = ? WHERE id = ?", (r["phone"], uid))
+            db.run("UPDATE signup_requests SET status = 'approved', decided_by = ?, decided_at = ?, customer_id = ? WHERE id = ?",
+                   (user["id"], time.time(), cid, rid))
+        db.log(user, cid, "signup.approved", {"request": rid, "owner": uid})
+        return self._send(201, {"customer_id": cid, "owner_id": uid, "password": pw})
+
     def _keep_an_owner(self, cid: int, leaving: int) -> None:
         n = self.db.one("SELECT COUNT(*) n FROM users WHERE customer_id = ? AND role = 'owner' AND active = 1 AND id != ?",
                         (cid, leaving))["n"]
@@ -456,6 +615,11 @@ class PortalHandler(SimpleHTTPRequestHandler):
         if user["role"] != "admin":
             raise not_found()
         db = self.db
+        if path == "/api/admin/requests" and method == "GET":
+            return self._send(200, db.q("SELECT * FROM signup_requests ORDER BY status = 'pending' DESC, ts DESC LIMIT 100"))
+        m = re.fullmatch(r"/api/admin/requests/(\d+)", path)
+        if m and method == "POST":
+            return self._decide_request(user, int(m.group(1)))
         if path == "/api/admin/customers" and method == "GET":
             rows = db.q("SELECT * FROM customers ORDER BY name")
             for c in rows:
@@ -465,7 +629,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
             return self._send(200, rows)
         if path == "/api/admin/customers" and method == "POST":
             b = self._body()
-            name = str(b.get("name") or "").strip()
+            name = _clean(b.get("name"), 80)
             if not name:
                 raise PortalError(400, "اكتب اسم العميل")
             owner = b.get("owner") or {}
@@ -510,7 +674,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
             if not db.one("SELECT id FROM customers WHERE id = ?", (cid,)):
                 raise not_found()
             b = self._body()
-            name = str(b.get("name") or "").strip()
+            name = _clean(b.get("name"), 80)
             if not name:
                 raise PortalError(400, "اكتب اسم المزرعة")
             fid = db.run("INSERT INTO farms (customer_id, name, location, created) VALUES (?, ?, ?, ?)",
@@ -579,7 +743,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
     def _house_fields(self, b: dict, new: bool) -> dict:
         out = {}
         if new or "name" in b:
-            out["name"] = str(b.get("name") or "").strip()
+            out["name"] = _clean(b.get("name"), 80)
             if not out["name"]:
                 raise PortalError(400, "اكتب اسم العنبر")
         if new or "kind" in b:

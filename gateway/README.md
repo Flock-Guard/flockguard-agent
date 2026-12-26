@@ -20,7 +20,7 @@ cp .env.example .env          # أضف FG_LLM_API_KEY ليعمل الوكيل
 
 الإعداد `FG_BUS=sim` يشغّل عنبراً محاكى من قسمين. اضبط `FG_BUS=mqtt` عندما تصبح عقد ESP32 جاهزة.
 
-الاختبارات (378 اختباراً). على جهاز فيه ROS يجب حذف `PYTHONPATH` الخاص بـ ROS أولاً:
+الاختبارات (448 اختباراً). على جهاز فيه ROS يجب حذف `PYTHONPATH` الخاص بـ ROS أولاً:
 
 ```bash
 env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -q
@@ -32,7 +32,7 @@ env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -q
 |---|---|
 | الجدول 5، خطوات سير العمل 1–8 | `agent.py` (هدف ← خطة يضعها الوكيل بنفسه)، و`app.py` `monitor_once` (مراقبة دورية، ومتابعة بعد 15 دقيقة) |
 | الجدول 6، الأدوات | `tools.py`: `get_readings` (ESP32 Sensor API)، `propose_action` (Actuator Control)، `get_history` و`get_recent_actions` (Database API)، `get_guidance` (قاعدة المعرفة)، `get_weather_forecast` (Open-Meteo)، `send_alert` (Telegram)، `write_report` (Reporting)، و`get_flock_log` (سجل الفوج: النفوق وما يدخله الناس) |
-| الجدول 7، الفئات A/B/C | `safety.py` `classify()`؛ النموذج اللغوي لا يستطيع تغيير الفئة |
+| الجدول 7، الفئات A/B/C | `safety.py` `classify`؛ النموذج اللغوي لا يستطيع تغيير الفئة |
 | نقطة الموافقة البشرية | `actions.py`: مهلة 30 دقيقة، إجراء واحد لكل موافقة، ومن محادثة المالك فقط (`notify.py`) |
 | حدود الوكيل | `safety.py` (لا أوامر على بيانات معطوبة أو قديمة، ولا رذاذ عند رطوبة 70% أو أكثر)، و`actions.py` (خطوات آمنة فقط عندما تنتهي مهلة موافقة في حالة حرجة، أو عندما لا يستطيع الوكيل العمل في حالة حرجة)، وتعليمات النظام في `agent.py` (لا تشخيص) |
 
@@ -40,7 +40,7 @@ env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -q
 
 `python -m flockguard.scenario list | run <name> [--mqtt <pi>]`: انظر `scenarios/README.md`.
 
-## MQTT بلا عتاد (Issue #5)
+## MQTT بلا عتاد
 
 الملف `tools/fake_node.py` يتكلم بعقد MQTT كأنه عقدة ESP32: قراءات كل فترة، ورد تأكيد (ack) خلال 5 ثوانٍ، وحدود ESP32 الثابتة (لا رذاذ عند رطوبة 80 % أو أكثر ولا لأكثر من 300 ثانية، والستارة بين 5 و100 %). وهو أيضاً مرجع لمن يكتب البرمجيات الثابتة (firmware).
 
@@ -51,7 +51,7 @@ curl http://localhost:8000/readings                                # تصل ال
 ```
 أضف `--user flockguard --password <FG_MQTT_PASSWORD>` إذا كان للوسيط كلمة سر (وهذا هو الحال بعد `install.sh`).
 
-## Raspberry Pi (Issue #4)
+## Raspberry Pi
 
 ```bash
 git clone https://github.com/Flock-Guard/flockguard-agent && cd flockguard-agent/gateway

@@ -18,6 +18,8 @@ const PATHS = {
   alarm: '<path d="M7 18v-5a5 5 0 0 1 10 0v5"/><path d="M5 21h14v-3H5z"/><path d="M12 2v2M4.2 5.2l1.4 1.4M19.8 5.2l-1.4 1.4M2 11h2M20 11h2"/>',
   water: '<path d="M12 3.5c3 3.6 6 7 6 10.5a6 6 0 0 1-12 0c0-3.5 3-6.9 6-10.5Z"/><path d="M9 14.5a3 3 0 0 0 3 3"/>',
   task: '<rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4V3h6v1"/><path d="M9 12l2 2 4-4.5"/><path d="M9 17.5h6"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6v.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
   check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.7 2.7L16.2 9.5"/>',
   bell: '<path d="M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15Z"/><path d="M10 21h4"/>',
   wifi: '<path d="M2.5 8.8a14 14 0 0 1 19 0"/><path d="M5.5 12.3a9.5 9.5 0 0 1 13 0"/><path d="M8.7 15.7a5 5 0 0 1 6.6 0"/><path d="M12 19.5v.01"/><path d="M3 3l18 18"/>',
@@ -25,11 +27,12 @@ const PATHS = {
   spark: '<path d="M12 3.5l1.7 4.6 4.6 1.7-4.6 1.7L12 16.1l-1.7-4.6-4.6-1.7 4.6-1.7Z"/><path d="M18.5 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8Z"/><path d="M5.5 15.5v3M4 17h3"/>',
   thermo: '<path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0Z"/><path d="M12 9v7"/>',
   wind: '<path d="M3 8h10.5a2.5 2.5 0 1 0-2.5-2.5"/><path d="M3 12h15a3 3 0 1 1-3 3"/><path d="M3 16h7"/>',
-  scale: '<path d="M4 20h16"/><path d="M6 20V9h12v11"/><path d="M9 9V6a3 3 0 0 1 6 0v3"/><path d="M10 14h4"/>',
+  scale: '<path d="M6.5 9h11l1.6 10.5a1 1 0 0 1-1 1.1H5.9a1 1 0 0 1-1-1.1z"/><circle cx="12" cy="5.2" r="2"/><path d="M12 7.2V9"/><path d="M12 15.5l2.2-2.2"/><path d="M9 15.5a3 3 0 0 1 6 0"/>',
   sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   chat: '<path d="M4 5.5h16v10H9l-5 4v-14Z"/><path d="M8 9.5h8M8 12.5h5"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21M9 21h6"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>',
   alert: '<path d="M10.3 4.2 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0Z"/><path d="M12 9.5v4"/><path d="M12 17.2v.01"/>',
 };
 
@@ -50,4 +53,17 @@ export function problemIcon(text = "", level = "") {
 /** One empty state: an icon, a short line, and an optional quieter line. */
 export function empty(name, text, sub = "") {
   return `<div class="empty">${icon(name)}<div><b>${esc(text)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</div></div>`;
+}
+
+/** Grey placeholder shapes while a part loads (instead of «جارٍ التحميل…»).
+ *  kind: hero | tiles | list | table | card */
+export function skeleton(kind = "card", n = 3) {
+  const bar = (w, h = 14) => `<i class="sk-line" style="width:${w}%;height:${h}px"></i>`;
+  const box = inner => `<div class="sk-card" aria-hidden="true">${inner}</div>`;
+  const label = `<span class="sr-only">جارٍ التحميل</span>`;
+  if (kind === "hero") return box(`${bar(55, 22)}${bar(85)}${bar(70)}`) + label;
+  if (kind === "tiles") return `<div class="grid tiles">${Array.from({ length: n }, () => box(`${bar(40, 18)}${bar(30, 40)}${bar(90)}${bar(90)}${bar(90)}`)).join("")}</div>`;
+  if (kind === "list") return Array.from({ length: n }, () => box(`${bar(75, 18)}${bar(45)}`)).join("") + label;
+  if (kind === "table") return box(Array.from({ length: n * 2 }, (_, i) => bar(i % 2 ? 60 : 92)).join("")) + label;
+  return box(`${bar(50, 18)}${bar(90)}${bar(80)}`) + label;
 }

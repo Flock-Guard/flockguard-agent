@@ -21,7 +21,8 @@ import re
 
 KINDS = {"mortality", "night_visit", "fuel", "electricity", "weight"}
 FUEL_UNITS = {"diesel_l": "لتر مازوت", "coal_kg": "كغ فحم", "gas_kg": "كغ غاز", "wood_kg": "كغ حطب"}
-SOURCES = {"owner", "worker", "dashboard", "telegram:owner", "telegram:worker"}
+SOURCES = {"owner", "worker", "dashboard", "telegram:owner", "telegram:worker",
+           "assistant:owner"}          # the owner told the assistant in the chat (agent tool log_flock_entry)
 WORKER_KINDS = {"mortality", "weight"}    # a worker enters deaths and weight samples
 LIMITS = {"mortality": 20000, "night_visit": 1, "fuel": 100000, "electricity": 1000000, "weight": 6000}
 WEIGHT_MIN_G, WEIGHT_MAX_G = 20, 6000       # a day-old chick is ~40 g, a 56-day bird under 5 kg
@@ -179,6 +180,10 @@ def summary(gw) -> dict:
         if pr:
             pt = _totals(pr)
             past.append({"flock": f"past-{i}", **pt, "note": next((r["note"] for r in pr if r["note"]), None)})
+    for f in reversed(gw.db.get_setting("finished_flocks") or []):   # flocks ended from «الإعدادات»
+        fr = gw.db.flock_entries(f["id"])
+        past.append({"flock": f["id"], **_totals(fr), "note": f"فوج من {f['start']} إلى {f['end']}",
+                     "birds": f.get("birds")})
     past_m = [p["mortality"] for p in past if p["mortality"]]
     weights = weights_summary(gw, [r for r in rows if r["kind"] == "weight"])
     return {
@@ -187,6 +192,8 @@ def summary(gw) -> dict:
             "today": per_day.get(today.isoformat(), 0), "flock": t["mortality"],
             "pct": round(100 * t["mortality"] / n, 2) if n else None, "by_section": by_section, "last7": last7,
             "past_avg": round(sum(past_m) / len(past_m)) if past_m else None,
+            # entered at all? (0 deaths written down is a real answer, not "not measured")
+            "entries": sum(1 for r in rows if r["kind"] == "mortality"),
         },
         "night_visits": {"week": sum(1 for r in rows if r["kind"] == "night_visit" and r["day"] >= week_ago),
                          "flock": t["night_visits"]},

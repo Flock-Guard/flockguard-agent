@@ -171,6 +171,10 @@ class DB:
                           (time.time(), day, flock, kind, section, float(value), unit, source, note,
                            None if data is None else json.dumps(data), client_id))
 
+    def move_flock_entries(self, old: str, new: str) -> int:
+        """The flock's start date (its id) was corrected: its entries stay with it."""
+        return self._change("UPDATE flock_log SET flock=? WHERE flock=?", (new, old))
+
     def flock_entry_by_client(self, client_id: str) -> dict | None:
         rows = self._all("SELECT * FROM flock_log WHERE client_id=?", (client_id,))
         return rows[0] if rows else None

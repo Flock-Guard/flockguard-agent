@@ -1,4 +1,4 @@
-"""Step 6: run the test cases of simulation-experiment-1.md and measure them.
+"""Step 6: run the test cases of the first simulation experiment and measure them.
 
     .venv\\Scripts\\python experiments.py                     # every case, agent + thermostat
     .venv\\Scripts\\python experiments.py --cases cold winter --controllers thermostat

@@ -132,6 +132,10 @@ WATER_DROP_ALERT = 0.10  # >10 % below expected or yesterday -> early warning
 # Sanity bounds for an owner-approved target override (set_target_temp, category C).
 # These are our own engineering bounds, not handbook values.
 TARGET_OVERRIDE_MIN = 18.0
+# Our design choice, not a handbook value: an owner target may go above the handbook value (pre-heating for a
+# new flock, proposal goal 2) but never more than this far BELOW the handbook target for the flock's real age
+# (found 26 Dec: the agent believed an owner who said «the flock is 21 days, not 7» and asked for 22 °C).
+TARGET_BELOW_HANDBOOK_MAX_C = 3.0
 TARGET_OVERRIDE_MAX = 34.0
 
 
@@ -147,6 +151,12 @@ def _interp(pts, x):
 def _by_day(table: dict[int, int], age_days: float) -> float:
     pts = sorted(table.items())
     return _interp(pts, max(pts[0][0], min(age_days, pts[-1][0])))
+
+
+def cumulative_feed_kg(age_days: float) -> float:
+    """[P] feed eaten per bird from day 1 up to and including `age_days` (kg): the sum of the daily intakes."""
+    last = max(0, min(int(age_days), max(DAILY_FEED_G)))
+    return sum(DAILY_FEED_G[d] for d in range(1, last + 1)) / 1000
 
 
 def body_weight_g(age_days: float) -> float:
@@ -220,6 +230,10 @@ def guidance(age_days: float, target: float | None = None) -> dict:
         "water_drop_checks": WATER_DROP_CHECKS,
         "chick_behaviour": CHICK_BEHAVIOUR,
         "expected_water_ml_per_bird_day": expected_water_ml(age_days),
+        "daily_feed_g_per_bird": round(_by_day(DAILY_FEED_G, max(1.0, age_days))),
+        "cumulative_feed_kg_per_bird": round(cumulative_feed_kg(age_days), 2),
+        "feed_note": ("Broiler Performance Objectives 2022 (as-hatched): the handbook expectation per bird, not this "
+                      "flock's measured feed; cumulative = days 1..age. For another age call get_guidance(age)."),
         "mist_allowed_below_rh": RH_MIST_MAX,
         "water_drop_alert_fraction": WATER_DROP_ALERT,
         "source": "Aviagen Indian River Broiler Management Handbook 2025 (Tables 2.4, 6.1; pp. 16-35, 57-60) "

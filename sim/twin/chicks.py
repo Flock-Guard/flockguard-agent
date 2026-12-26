@@ -51,6 +51,7 @@ class Flock:
         self.vx = np.zeros(0)
         self.vy = np.zeros(0)
         self.felt = np.zeros(0)
+        self.down = np.zeros(0, bool)            # a bird that's down (sick, hurt or dead): it doesn't move
         self.comfort = target_temp(cfg["flock"]["age_days"])
         self._acc = 0.0
         self.herd_left = 0.0                     # seconds left of a worker's walk (spread)
@@ -84,9 +85,10 @@ class Flock:
             self.lines = np.concatenate([self.lines, self.rng.choice(FEED_LINES + WATER_LINES, len(x))])
             z = np.zeros(len(x))
             self.vx, self.vy, self.felt = np.concatenate([self.vx, z]), np.concatenate([self.vy, z]),                 np.concatenate([self.felt, z + self.comfort])
+            self.down = np.concatenate([self.down, np.zeros(len(x), bool)])
         elif k < self.n:
             keep = np.sort(self.rng.choice(self.n, k, replace=False))
-            for a in ("x", "y", "lines", "vx", "vy", "felt"):
+            for a in ("x", "y", "lines", "vx", "vy", "felt", "down"):
                 setattr(self, a, getattr(self, a)[keep])
         self.speed = np.hypot(self.vx, self.vy)
         self.birds = int(round(k * self.per_agent))
@@ -149,9 +151,44 @@ class Flock:
         self._grad_wet = (lx, ly)
         if self.n == 0:
             return
+        dn = self.down if len(self.down) == self.n else np.zeros(self.n, bool)
+        hold_x, hold_y = self.x[dn].copy(), self.y[dn].copy()
         for _ in range(n_steps):
             self._move(dt, felt_field, grad_felt, grad_air, grad_nh3)
+            if dn.any():                         # a bird that's down stays where it fell
+                self.x[dn], self.y[dn] = hold_x, hold_y
+                self.vx[dn] = self.vy[dn] = 0.0
         self.share_birds()
+
+    def put_down(self, box=None, section: int | None = None) -> int | None:
+        """One bird goes down (stops moving): inside box (x0, y0, x1, y1) if given, else in the section.
+        Returns its index, or None when no bird stands there."""
+        if len(self.down) != self.n:
+            self.down = np.zeros(self.n, bool)
+        m = ~self.down
+        if box is not None:
+            x0, y0, x1, y1 = box
+            m &= (self.x > x0 + 0.3) & (self.x < x1 - 0.3) & (self.y > y0 + 0.3) & (self.y < y1 - 0.3)
+        elif section is not None:
+            m &= self.sector == section
+        idx = np.flatnonzero(m)
+        if not len(idx) and box is not None:
+            # nobody under the camera: the nearest bird walks into view and goes down there
+            x0, y0, x1, y1 = box
+            free = np.flatnonzero(~self.down)
+            if not len(free):
+                return None
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+            k = int(free[np.argmin(np.hypot(self.x[free] - cx, self.y[free] - cy))])
+            self.x[k] = self.rng.uniform(x0 + 0.5, x1 - 0.5)
+            self.y[k] = self.rng.uniform(y0 + 0.5, y1 - 0.5)
+            self.down[k] = True
+            return k
+        if not len(idx):
+            return None
+        k = int(self.rng.choice(idx))
+        self.down[k] = True
+        return k
 
     def _fields(self):
         h = self.h
@@ -283,8 +320,9 @@ class Flock:
             walls = float(((y < 1.5) | (y > h.ny * h.dx - 1.5)).mean())
             activity = float((speed[m] > 0.03).mean())
             felt = float(self.felt[m].mean()) if hasattr(self, "felt") and len(self.felt) else 0.0
-            # huddled (small gaps), more so around a heater
-            cold = sigmoid((0.3 - nn) / 0.05) * (0.45 + 0.55 * sigmoid((near - 0.45) / 0.07))
+            # huddled (gaps under 16 cm, the gateway's vision.HUDDLE_NN_M: comfortable chicks keep
+            # 19-32 cm here, cold ones 11-13 cm), more so around a heater
+            cold = sigmoid((0.16 - nn) / 0.012) * (0.45 + 0.55 * sigmoid((near - 0.45) / 0.07))
             hot = sigmoid((0.15 - near) / 0.05) * sigmoid((walls - 0.25) / 0.07)
             draft = sigmoid((abs(lean) - 0.35) / 0.06)
             normal = (1 - cold) * (1 - hot) * (1 - draft)

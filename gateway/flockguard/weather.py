@@ -48,13 +48,14 @@ class OpenMeteo:
             # forecast_hours starts at the current hour; forecast_days started at midnight, so "now" was
             # midnight's weather and "the next 12 h" in the evening were the past (fixed 14 Dec)
             "latitude": self.lat, "longitude": self.lon, "forecast_hours": 72, "timezone": "auto",
-            "hourly": "temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation",
+            "hourly": "temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,wind_direction_10m",
         })
         r.raise_for_status()
         h = r.json()["hourly"]
-        rows = [{"time": t, "temp": tp, "rh": rh, "wind_kmh": w, "rain_mm": p}
-                for t, tp, rh, w, p in zip(h["time"], h["temperature_2m"], h["relative_humidity_2m"],
-                                           h["wind_speed_10m"], h["precipitation"])]
+        dirs = h.get("wind_direction_10m") or [None] * len(h["time"])   # degrees the wind comes FROM
+        rows = [{"time": t, "temp": tp, "rh": rh, "wind_kmh": w, "rain_mm": p, "wind_dir": d}
+                for t, tp, rh, w, p, d in zip(h["time"], h["temperature_2m"], h["relative_humidity_2m"],
+                                              h["wind_speed_10m"], h["precipitation"], dirs)]
         return rows
 
     def now(self) -> dict | None:

@@ -8,9 +8,11 @@ energy) are listed as "not measured" instead of being guessed.
 from __future__ import annotations
 
 import json
+import statistics
 import time
 
 from . import flock_log
+from .arabic import count
 from . import reference as ref
 
 MAX_GAP_S = 5 * 60   # a reading counts for at most 5 minutes (a gap is not "in band")
@@ -94,7 +96,7 @@ def impact(gw, days: int = 14) -> dict:
         "days": days, "from": first.isoformat(), "to": today.isoformat(), "age_days": round(gw.age_days(), 1),
         "temperature": {"band_c": ref.TEMP_BAND, "daily": daily,
                         "note": "hours_outside = the sections' average; hours_outside_worst = the worst section"},
-        "response": {"count": len(rt), "median_min": rt[len(rt) // 2] if rt else None,
+        "response": {"count": len(rt), "median_min": round(statistics.median(rt), 1) if rt else None,
                      "avg_min": round(sum(rt) / len(rt), 1) if rt else None},
         "actions": {"by_category": {c: sum(1 for a in acts if a["category"] == c) for c in ("A", "B", "C", "REJECT")},
                     "worker_items": len(worker), "worker_confirmed": sum(1 for a in worker if a.get("confirmed_at"))},
@@ -149,7 +151,7 @@ def ack_stats(db, since: float) -> dict:
     for r in rows:
         by[r["ack_status"]] = by.get(r["ack_status"], 0) + 1
     return {"commands": len(rows), "by_status": by,
-            "median_ms": ms[len(ms) // 2] if ms else None, "max_ms": ms[-1] if ms else None}
+            "median_ms": round(statistics.median(ms)) if ms else None, "max_ms": ms[-1] if ms else None}
 
 
 def llm_usage(gw, hours: float = 24) -> dict:
@@ -200,9 +202,11 @@ def daily_report(gw, hours: float = 24, store: bool = True) -> dict:
             lines.append("• لا قراءات")
         w = gw.tools.water_today(s)
         sec["water"] = w
-        if w["yesterday_same_hours_l"] is not None or w["today_l"]:
-            y = w["yesterday_same_hours_l"]
-            e = w.get("expected_l") or {}
+        y = w["yesterday_same_hours_l"]
+        e = w.get("expected_l") or {}
+        if w.get("note_ar"):                 # too little data: no expectation, say why (like the dashboard)
+            lines.append(f"• الماء اليوم {w['today_l']} لتر ({w['note_ar']})")
+        else:
             lines.append(f"• الماء اليوم {w['today_l']} لتر"
                          + (f"، والمتوقع {round(e['low'], 1)}–{round(e['high'], 1)} لتر" if e.get("low") is not None else "")
                          + (f"، وأمس في الساعات نفسها {y} لتر" if y is not None else "، ولا قراءات لأمس في الساعات نفسها"))
@@ -226,18 +230,17 @@ def daily_report(gw, hours: float = 24, store: bool = True) -> dict:
     fl = flock_log.summary(gw)
     data["flock_log"] = {k: v for k, v in fl.items() if k != "entries"}
     data["not_measured"] = flock_log.not_measured(fl)
-    lines.append(f"\n**الإجراءات:** تلقائي (A) {by_cat['A']}، بشروط (B) {by_cat['B']}، بموافقة المالك (C) {by_cat['C']}، "
+    lines.append(f"\n**الإجراءات:** تلقائية {by_cat['A']}، بعد فحص {by_cat['B']}، بموافقة المالك {by_cat['C']}، "
                  f"رفضته القواعد {by_cat['REJECT']}")
     lines.append(f"الموافقات: قُبل {by_status['approved']}، رُفض {by_status['rejected']}، "
                  f"انتهت مهلته {by_status['expired']}، معلّق {by_status['pending']}")
     k = data["acks"]
     if k["commands"]:
         lines.append(f"أوامر الأجهزة: {k['commands']}، نُفّذ {k['by_status'].get('done', 0)}، "
-                     f"رفضه ESP32 {k['by_status'].get('refused', 0)}، بلا تأكيد {k['by_status'].get('no_ack', 0)}"
-                     + (f"؛ زمن التأكيد الوسيط {k['median_ms']} ms (الأقصى {k['max_ms']} ms)"
-                        if k["median_ms"] is not None else ""))
+                     f"رفضه الجهاز {k['by_status'].get('refused', 0)}، بلا تأكيد {k['by_status'].get('no_ack', 0)}"
+                     + (f"؛ {ack_words(k['median_ms'], k['max_ms'])}" if k["median_ms"] is not None else ""))
     u = data["llm"]
-    lines.append(f"الذكاء الاصطناعي: {u['calls']} استدعاء، {u['prompt_tokens'] + u['completion_tokens']:,} رمز"
+    lines.append("المساعد الذكي: " + (count(u['calls'], 'call') if u['calls'] else "لم يُستدعَ")
                  + (f"، الكلفة ${u['cost_usd']}" if u["cost_usd"] is not None else ""))
     fl_lines = flock_log.report_lines(fl)
     if fl_lines:
@@ -247,3 +250,10 @@ def daily_report(gw, hours: float = 24, store: bool = True) -> dict:
     rid = (gw.db.log("report", None, title="التقرير اليومي", body=text, data=json.loads(json.dumps(data, default=str)))
            if store else None)
     return {"report_id": rid, "text": text, "data": data}
+
+
+def ack_words(median_ms: float, max_ms: float) -> str:
+    """Device confirmation time in plain words (no ms), like the dashboard's ackTime()."""
+    def one(ms: float) -> str:
+        return "فوراً" if ms < 2000 else f"خلال {count(round(ms / 1000), 'second')}"
+    return f"أكّدت الأجهزة عادةً {one(median_ms)}، وأبطأ تأكيد {one(max_ms)}"

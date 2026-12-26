@@ -105,6 +105,7 @@ class MqttBus:
         self.sections = sections
         self.ack_timeout_s = ack_timeout_s
         self.handlers: list[ReadingHandler] = []
+        self.camera_handlers: list = []
         self._acks: dict[str, dict] = {}
         self._cv = threading.Condition()
         self._devices: dict[str, dict] = {s: {} for s in sections}
@@ -127,9 +128,13 @@ class MqttBus:
         self.client.subscribe("flockguard/+/readings", qos=0)
         self.client.subscribe("flockguard/+/ack", qos=1)
         self.client.subscribe("flockguard/+/status", qos=1)
+        self.client.subscribe("flockguard/+/camera", qos=0)     # top-view camera frames (proposed, camera branch)
 
     def on_reading(self, handler: ReadingHandler) -> None:
         self.handlers.append(handler)
+
+    def on_camera(self, handler) -> None:
+        self.__dict__.setdefault("camera_handlers", []).append(handler)
 
     def _on_message(self, _c, _u, msg) -> None:
         try:
@@ -148,6 +153,10 @@ class MqttBus:
                 self._devices.setdefault(section, {}).update(data["state"])
             for h in self.handlers:
                 h(section, data)
+        elif kind == "camera":
+            if isinstance(data, dict):
+                for h in getattr(self, "camera_handlers", ()):
+                    h(section, data)
         elif kind == "ack":
             if "state" in data:
                 self._devices.setdefault(section, {}).update(data["state"])

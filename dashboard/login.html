@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#13294b">
+  <meta name="theme-color" content="#0c3b40">
   <title>تسجيل الدخول · FlockGuard</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -16,11 +16,11 @@
 <body class="login-body">
   <main class="login">
     <div class="login-brand">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m8.5 12 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><defs><mask id="fgchick1"><rect width="24" height="24" fill="#fff"/><circle cx="10.35" cy="8.95" r=".5" fill="#000"/><path d="M13.1 12.4c1.05.25 1.75 1.05 1.8 2.15" fill="none" stroke="#000" stroke-width=".75" stroke-linecap="round"/></mask></defs><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><g fill="currentColor" mask="url(#fgchick1)"><circle cx="12.4" cy="13.6" r="3.7"/><circle cx="10.9" cy="9.3" r="2.35"/><path d="M8.75 9.05 7.3 9.65l1.45.6Z"/><path d="M10.6 6.95c.1-.75.55-1.2 1.15-1.3-.2.4-.2.8-.05 1.2Z"/></g><path d="M11.4 17.15v1.15M13.4 17.15v1.15" fill="none" stroke="currentColor" stroke-width=".9" stroke-linecap="round"/></svg>
       <div><b>FlockGuard</b><span>إدارة مناخ مداجن التسمين</span></div>
     </div>
 
-    <form class="card login-card" id="loginForm" autocomplete="on">
+    <form class="card login-card" id="loginForm" autocomplete="on" novalidate>
       <h1>تسجيل الدخول</h1>
       <p class="notice tone-warn" id="loginInfo" hidden></p>
       <label>اسم الدخول<input name="username" id="username" autocomplete="username" dir="ltr" required></label>
@@ -28,12 +28,18 @@
       <p class="caps" id="capsWarn" hidden>الأحرف الكبيرة (Caps Lock) مفعّلة</p>
       <p class="notice tone-crit" id="loginErr" hidden></p>
       <button class="btn primary" type="submit" id="loginBtn">دخول</button>
-      <p class="hint">ليس لديك حساب؟ ينشئ مدير المنصة حساب المالك، وينشئ المالك حسابات العمّال.</p>
+      <details class="login-help">
+        <summary>نسيت كلمة السر؟</summary>
+        <p>لأمان مزرعتك لا تُرسل كلمة السر برسالة. <b>العامل:</b> اطلب من المالك أن يضغط «كلمة سر مؤقتة جديدة» بجانب اسمك في صفحة «الفريق». <b>المالك:</b> تواصل مع فريق FlockGuard ليعطيك كلمة سر مؤقتة. عند الدخول بها تختار كلمة سر جديدة.</p>
+      </details>
+      <div class="login-alt"><span>ليس لديك حساب؟</span><a class="btn" href="signup.html">اطلب حساباً لمزرعتك</a></div>
+      <p class="hint">حسابات العمّال ينشئها المالك من صفحة «الفريق».</p>
     </form>
     <button type="button" class="install-btn login-install" data-install hidden>⬇ تثبيت FlockGuard كتطبيق على جهازك</button>
 
-    <form class="card login-card" id="pwForm" hidden autocomplete="off">
+    <form class="card login-card" id="pwForm" hidden autocomplete="off" novalidate>
       <h1>اختر كلمة سر جديدة</h1>
+      <input type="text" id="pwUser" autocomplete="username" hidden aria-hidden="true" tabindex="-1">
       <p class="hint">هذا أول دخول بكلمة السر المؤقتة. اختر كلمة سر خاصة بك من 8 أحرف على الأقل.</p>
       <label>كلمة السر المؤقتة<input id="pwOld" type="password" autocomplete="current-password" dir="ltr" required></label>
       <label>كلمة السر الجديدة<input id="pwNew" type="password" autocomplete="new-password" dir="ltr" minlength="8" required></label>

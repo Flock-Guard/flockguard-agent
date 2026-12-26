@@ -82,6 +82,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--agent", action="store_true", help="run the AI agent (DeepSeek key in gateway/.env)")
     ap.add_argument("--camera", action="store_true", help="observer.py: sends what it sees to the agent")
+    ap.add_argument("--camera-view", action="store_true",
+                    help="camera.py: a simulated OAK-D Lite top view per section (frames on flockguard/<s>/camera)")
     ap.add_argument("--worker", action="store_true", help="worker.py: carries out the agent's worker tasks")
     ap.add_argument("--telegram", action="store_true",
                     help="send approvals and alerts to Telegram (FG_TELEGRAM_TOKEN and FG_OWNER_CHAT_ID in gateway/.env)")
@@ -137,7 +139,8 @@ def main() -> None:
     # the dashboard sees this twin as the farm "sim", with the 3D viewer link
     farms = HERE / "out" / "farms.local.json"
     farms.write_text(json.dumps([{
-        "id": "sim", "name": "مزرعة المحاكاة", "kind": "sim", "note": "مجسّم المحاكاة (قسمان)" if a.mockup else "التوأم الرقمي",
+        "id": "sim", "name": "مزرعتي", "house": "العنبر 1", "kind": "sim",
+        "note": "مجسّم المحاكاة (قسمان)" if a.mockup else "التوأم الرقمي",   # for the team; the dashboard shows name · house
         "gateway": f"http://127.0.0.1:{a.api_port}", "viewer_port": a.viewer_port}], ensure_ascii=False, indent=2),
         encoding="utf-8")
     dev_server = REPO / "dashboard" / "dev_server.py"
@@ -155,7 +158,8 @@ def main() -> None:
         if a.mockup:
             start("house", [twin_py, "mockup_node.py", "--port", a.mqtt_port, "--speed", a.speed])
         else:
-            start("house", [twin_py, "house_node.py", "--port", a.mqtt_port, "--speed", a.speed])
+            start("house", [twin_py, "house_node.py", "--port", a.mqtt_port, "--speed", a.speed]
+                  + (["--camera"] if a.camera_view else []))
         time.sleep(3)
         gw = start("gateway", [gw_py, "gateway_link.py", "--mockup" if a.mockup else "--house", "--fresh", "--port", a.mqtt_port,
                                "--api-port", a.api_port, "--gateway", REPO / "gateway",

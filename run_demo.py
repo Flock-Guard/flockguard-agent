@@ -53,6 +53,8 @@ def main() -> int:
     ap.add_argument("--mockup", action="store_true", help="the two-section mock-up instead of the 3D house")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--sim-weather", action="store_true", help="no Open-Meteo: the simulation's own weather (offline)")
+    ap.add_argument("--no-camera", action="store_true",
+                    help="no simulated top-view camera (on by default for the 3D house since 23 Dec)")
     a = ap.parse_args()
     missing = [p for p in (ROOT / "gateway" / ".venv", TWIN / ".venv") if not p.exists()]
     if missing:
@@ -67,6 +69,8 @@ def main() -> int:
         args.append("--mockup")             # indoors: the room is its weather (gateway/profiles/mockup.env)
     elif not a.sim_weather:
         args.append("--real-weather")       # real Open-Meteo forecast; falls back to the simulation offline
+    if not a.mockup and not a.no_camera:
+        args.append("--camera-view")        # a simulated OAK-D Lite per section: numbers only, never an image
     if not a.no_browser:
         threading.Thread(target=open_when_ready, daemon=True,
                          args=(["http://127.0.0.1:8901", "http://127.0.0.1:8800/?farm=sim"], 8800)).start()

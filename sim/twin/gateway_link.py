@@ -117,6 +117,8 @@ class RealForecast:
             print("[weather] Open-Meteo unavailable: the house keeps its configured outside air", flush=True)
             return
         out = {"temp_c": r["temp"], "rh": r["rh"], "wind_ms": round(float(r["wind_kmh"]) / 3.6, 1)}
+        if r.get("wind_dir") is not None:      # the house has a north and a south wall: the nearer side
+            out["wind_from"] = "south" if 90 < float(r["wind_dir"]) < 270 else "north"
         self.sim._client.publish(control_topic, json.dumps({"outside": out}))
         print(f"[weather] house outside air from Open-Meteo now: {out}", flush=True)
 
@@ -135,24 +137,32 @@ class RealForecast:
         threading.Thread(target=loop, daemon=True, name="real-weather").start()
 
 
+AUTO_SOURCES = ("monitor", "camera", "worker")
+
+
 def limit_agent(agent, per_hour: int, per_day: int):
-    """Cap the number of agent runs (each costs language-model tokens), whoever asks: the gateway's
-    monitor, the camera, the worker or someone on the viewer. Over the cap a run is skipped and
-    answered with a note; the gateway code itself is not changed, only this instance's run()."""
+    """Cap the number of agent runs (each costs language-model tokens). Over the cap a run is skipped and
+    answered with a note; the gateway code itself is not changed, only this instance's run().
+    Two budgets of the same size: the automatic runs (monitor, camera, worker) and a person's goals.
+    With one shared budget the monitor's alerts at x30 used it all up and a person's question was refused
+    (23 Dec, recording the demo): a judge's surprise input must never be starved by the monitor."""
     run = agent.run
     lock = threading.Lock()
-    times: list[float] = []
+    times: dict[str, list[float]] = {"auto": [], "person": []}
 
     def limited(goal, source="owner"):
         now = time.time()
+        kind = "auto" if source in AUTO_SOURCES else "person"
         with lock:
-            times[:] = [t for t in times if now - t < 86400]
-            hour = sum(1 for t in times if now - t < 3600)
-            if (per_hour and hour >= per_hour) or (per_day and len(times) >= per_day):
-                msg = f"agent budget reached ({hour}/{per_hour or '-'} this hour, {len(times)}/{per_day or '-'} today): skipped"
+            ts = times[kind]
+            ts[:] = [t for t in ts if now - t < 86400]
+            hour = sum(1 for t in ts if now - t < 3600)
+            if (per_hour and hour >= per_hour) or (per_day and len(ts) >= per_day):
+                msg = (f"agent budget reached for {kind} runs ({hour}/{per_hour or '-'} this hour, "
+                       f"{len(ts)}/{per_day or '-'} today): skipped")
                 print(f"[budget] {source}: {msg}", flush=True)
                 return {"answer": msg, "trace": [], "skipped": True}
-            times.append(now)
+            ts.append(now)
         return run(goal, source)
 
     agent.run = limited
@@ -178,6 +188,9 @@ def main():
                     help="minutes before the gateway asks the agent again about the same section (gateway default 15)")
     ap.add_argument("--max-runs-per-hour", type=int, default=0, help="agent budget: runs per hour, 0 = no limit")
     ap.add_argument("--max-runs-per-day", type=int, default=0, help="agent budget: runs per 24 h, 0 = no limit")
+    ap.add_argument("--lab-runs-per-hour", type=int, default=10,
+                    help="agent runs per hour for the scenario page (lab.py), apart from the main house's budget")
+    ap.add_argument("--lab-runs-per-day", type=int, default=50, help="the same, per 24 h")
     ap.add_argument("--sections", default="1", help="gateway sections, e.g. 1,2,3 for the house")
     ap.add_argument("--state-topic", default="flockguard/sim/state",
                     help="where the outside weather comes from (flockguard/house/state for house_node.py)")
@@ -368,7 +381,12 @@ def main():
     missing = [s for s in conf.sections if not gw.db.latest(s)]
     print(f"first readings: {'all sections' if not missing else 'missing ' + ','.join(missing)}", flush=True)
     gw.start()
-    uvicorn.run(create_api(gw), host="127.0.0.1", port=args.api_port, log_level="warning")
+    api = create_api(gw)
+    if args.house:                         # «تجربة السيناريوهات»: the agent for a house that runs in a visitor's browser
+        sys.path.append(str(HERE))
+        from lab import add_route
+        add_route(api, conf, args.lab_runs_per_hour, args.lab_runs_per_day)
+    uvicorn.run(api, host="127.0.0.1", port=args.api_port, log_level="warning")
 
 
 if __name__ == "__main__":

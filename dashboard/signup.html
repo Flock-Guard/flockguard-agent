@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c3b40">
+  <title>اطلب حساباً · FlockGuard</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/portal.css">
+</head>
+<body class="login-body">
+  <main class="login">
+    <div class="login-brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><defs><mask id="fgchick1"><rect width="24" height="24" fill="#fff"/><circle cx="10.35" cy="8.95" r=".5" fill="#000"/><path d="M13.1 12.4c1.05.25 1.75 1.05 1.8 2.15" fill="none" stroke="#000" stroke-width=".75" stroke-linecap="round"/></mask></defs><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><g fill="currentColor" mask="url(#fgchick1)"><circle cx="12.4" cy="13.6" r="3.7"/><circle cx="10.9" cy="9.3" r="2.35"/><path d="M8.75 9.05 7.3 9.65l1.45.6Z"/><path d="M10.6 6.95c.1-.75.55-1.2 1.15-1.3-.2.4-.2.8-.05 1.2Z"/></g><path d="M11.4 17.15v1.15M13.4 17.15v1.15" fill="none" stroke="currentColor" stroke-width=".9" stroke-linecap="round"/></svg>
+      <div><b>FlockGuard</b><span>إدارة مناخ مداجن التسمين</span></div>
+    </div>
+
+    <form class="card login-card" id="signupForm" novalidate>
+      <h1>اطلب حساباً لمزرعتك</h1>
+      <p class="hint">اكتب بياناتك، وسيتصل بك فريق FlockGuard لترتيب تركيب الجهاز في مدجنتك. بعد التركيب تصلك كلمة سر مؤقتة.</p>
+      <label>الاسم<input name="name" autocomplete="name" required maxlength="80"></label>
+      <label>رقم الهاتف (واتساب أو اتصال)<input name="phone" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" required maxlength="20" placeholder="+963 9xx xxx xxx"></label>
+      <label>المنطقة<input name="area" maxlength="80" placeholder="مثلاً: ريف حلب"></label>
+      <fieldset class="signup-choice">
+        <legend>نوع العنبر</legend>
+        <label><input type="radio" name="house_type" value="open" checked> مفتوح الجوانب (ستائر أو شبابيك)</label>
+        <label><input type="radio" name="house_type" value="closed"> مغلق (مراوح وتبريد)</label>
+      </fieldset>
+      <label>عدد الطيور تقريباً<input name="birds" type="number" inputmode="numeric" min="50" step="50" placeholder="1500"></label>
+      <label>ملاحظة (اختياري)<textarea name="note" rows="2" maxlength="300" placeholder="مثلاً: عندي عنبران، والتدفئة على المازوت"></textarea></label>
+      <label class="hp" aria-hidden="true">الموقع<input name="website" tabindex="-1" autocomplete="off"></label>
+      <p class="notice tone-crit" id="signupErr" hidden></p>
+      <button class="btn primary" type="submit" id="signupBtn">أرسل الطلب</button>
+      <p class="hint">نستخدم الاسم والهاتف للتواصل معك فقط، ولا يُرسلان إلى المساعد الذكي.</p>
+      <a class="login-back" href="login.html">لديك حساب؟ سجّل الدخول</a>
+    </form>
+
+    <div class="card login-card" id="signupDone" hidden>
+      <h1>وصل طلبك <span class="done-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span></h1>
+      <p>شكراً. سيتصل بك فريق FlockGuard على الرقم الذي كتبته لترتيب زيارة المدجنة وتركيب الجهاز.</p>
+      <p class="hint">بعد التركيب تصلك كلمة سر مؤقتة، وعند أول دخول تختار كلمة سرّك وتجيب عن أسئلة قليلة عن عنبرك.</p>
+      <a class="btn primary" href="login.html">إلى صفحة الدخول</a>
+    </div>
+  </main>
+  <script type="module" src="js/signup.js"></script>
+</body>
+</html>

@@ -1,19 +1,74 @@
 {
   "name": "FlockGuard · لوحة تحكم المدجنة",
   "short_name": "FlockGuard",
-  "description": "مراقبة مناخ المدجنة، والموافقة على قرارات الوكيل الذكي، وسجل القرارات.",
+  "description": "مراقبة مناخ المدجنة، والموافقة على قرارات المساعد الذكي، وسجل القرارات.",
   "lang": "ar",
   "dir": "rtl",
   "id": "./",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#13294b",
-  "theme_color": "#13294b",
+  "background_color": "#0c3b40",
+  "theme_color": "#0c3b40",
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
-    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "سجّل نفوقاً",
+      "short_name": "نفوق",
+      "url": "./#flock/deaths",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "زِن عيّنة من الطيور",
+      "short_name": "وزن",
+      "url": "./#flock/weigh",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "مهام اليوم",
+      "short_name": "المهام",
+      "url": "./#tasks",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
   ]
 }

@@ -41,18 +41,20 @@ import re
 import urllib.error
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from portal.static import allowed as static_allowed
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 API_PREFIXES = ("/readings", "/guidance", "/water", "/goals", "/actions", "/approvals", "/events", "/house",
-                "/report", "/weather", "/db", "/llm/usage", "/flock", "/health", "/demo/reset", "/impact")
+                "/report", "/weather", "/db", "/llm/usage", "/flock", "/health", "/demo/reset", "/impact", "/timeline",
+                "/settings", "/camera")
 DOCS_PREFIXES = ("/docs", "/openapi.json")   # the gateway's Swagger page: never when read-only
 
 
 FARM_PATH = re.compile(r"^/farms/([A-Za-z0-9_-]+)(/.*)$")
 # What /farms may tell the browser about a farm. The gateway address stays on the server.
-PUBLIC_KEYS = ("id", "name", "kind", "note", "viewer_port")
+PUBLIC_KEYS = ("id", "name", "house", "kind", "note", "viewer_port")
 
 
 def is_api(path: str, docs: bool = False) -> bool:
@@ -166,6 +168,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self._is_api():
             return self._forward()
+        if not static_allowed(self.path.split("?", 1)[0]):   # the app's files only (same rule as the portal)
+            return self.send_error(404)
         return super().do_GET()
 
     def do_POST(self):

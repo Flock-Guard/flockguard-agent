@@ -214,9 +214,17 @@ def _classify(action: dict, ctx: Context) -> Verdict:
                                         "عطل في الحساس أو قراءات قديمة، فلا أوامر للمعدات")])
     if dev == "set_target_temp" and action.get("value") != "auto":
         try:
-            _num(action.get("value"), ref.TARGET_OVERRIDE_MIN, ref.TARGET_OVERRIDE_MAX, "set_target_temp")
+            v = _num(action.get("value"), ref.TARGET_OVERRIDE_MIN, ref.TARGET_OVERRIDE_MAX, "set_target_temp")
         except RuleError as e:
             return Verdict("REJECT", [e.reason])
+        hb = ref.target_temp(ctx.age_days)
+        if v < hb - ref.TARGET_BELOW_HANDBOOK_MAX_C:
+            days = f"{ctx.age_days:.0f}"
+            return Verdict("REJECT", [R(
+                f"target {v:g} °C is {hb - v:.1f} °C below the handbook target {hb:g} °C for the flock's age ({days} days): "
+                f"at most {ref.TARGET_BELOW_HANDBOOK_MAX_C:g} °C below. The age comes from the flock start date in the settings",
+                f"الحرارة المستهدفة {v:g} °م أقل بـ {hb - v:.1f} °م من هدف الدليل {hb:g} °م لعمر الفوج ({days} يوماً)، "
+                f"والحد {ref.TARGET_BELOW_HANDBOOK_MAX_C:g} °م تحته. عمر الفوج يُحسب من تاريخ بدايته في الإعدادات")])
     if dev in ALWAYS_C:
         from .arabic import device as dev_ar
         return Verdict("C", [R(f"'{dev}' always needs the owner's approval",

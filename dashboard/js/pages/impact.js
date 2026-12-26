@@ -5,7 +5,8 @@
 
 import * as api from "../api.js";
 import { esc, num } from "../format.js";
-import { tip, icon, empty } from "../bits.js";
+import { tip, icon, empty, skeleton } from "../bits.js";
+import { CATEGORY, countAr, NOUN } from "../labels.js";
 
 const RANGES = [7, 14, 30];
 const FULL_DAY_H = 12;        // a day with fewer measured hours is «قياس ناقص»: few hours outside may mean few hours measured
@@ -31,16 +32,23 @@ export function render(el, state) {
   draw();
 }
 
+/** «آخر 7 أيام» / «آخر 14 يوماً» / «آخر 30 يوماً» (Arabic counted nouns: 3–10 take the plural). */
+const rangeName = n => `آخر ${n} ${n >= 3 && n <= 10 ? "أيام" : "يوماً"}`;
+
+let loadSeq = 0;
 async function load() {
+  const my = ++loadSeq;
   busy = true; loadedAt = Date.now();
   try {
-    data = await api.getImpact(days);
-    err = data ? "" : "البوابة نسخة أقدم لا تدعم صفحة الأثر.";
+    const d = await api.getImpact(days);
+    if (my !== loadSeq) return;       // the range changed while this was loading
+    data = d;
+    err = data ? "" : "نظام المدجنة نسخة أقدم لا تدعم صفحة الأثر.";
   } catch (e) {
+    if (my !== loadSeq) return;
     err = e.message;
   } finally {
-    busy = false;
-    draw();
+    if (my === loadSeq) { busy = false; draw(); }
   }
 }
 
@@ -54,17 +62,17 @@ function draw() {
   const head = `
     <p class="page-lead">هذه أرقام هذا الفوج كما قاسها النظام أو أدخلها الناس. لا ندّعي تحسّناً قبل مقارنتها بأفواج سابقة.</p>
     <div class="range-row" role="group" aria-label="المدة">
-      ${RANGES.map(n => `<button type="button" class="chip-btn${n === days ? " on" : ""}" data-days="${n}" aria-pressed="${n === days}">آخر ${n} يوماً</button>`).join("")}
+      ${RANGES.map(n => `<button type="button" class="chip-btn${n === days ? " on" : ""}" data-days="${n}" aria-pressed="${n === days}">${rangeName(n)}</button>`).join("")}
     </div>`;
   if (!data) {
-    root.innerHTML = `<div class="impact-page stack">${head}<div class="card">${err ? empty("chart", err) : `<div class="skeleton"></div>`}</div></div>`;
+    root.innerHTML = `<div class="impact-page stack">${head}<div class="card">${err ? empty("chart", err) : skeleton("card")}</div></div>`;
     wire();
     return;
   }
   const d = data;
   root.innerHTML = `<div class="impact-page stack">
     ${head}
-    <p class="hint">من ${dayText(d.from)} إلى ${dayText(d.to)} · عمر الفوج اليوم ${num(d.age_days, 0)} يوم</p>
+    <p class="hint">${rangeText(d)} · عمر الفوج اليوم ${countAr(d.age_days, NOUN.day)}</p>
     <div class="impact-tiles">${tiles(d)}</div>
 
     <section class="card">
@@ -74,7 +82,7 @@ function draw() {
 
     <div class="impact-cols">
       <section class="card">
-        <h2>${icon("scale")}الوزن مقابل المستهدف</h2>
+        <h2>${icon("scale")}الوزن مقابل المعتاد لهذا العمر</h2>
         ${weightBlock(d)}
       </section>
       <section class="card">
@@ -89,7 +97,7 @@ function draw() {
         ${energyBlock(d)}
       </section>
       <section class="card">
-        <h2>${icon("task")}ما فعله النظام ${tip("A: يُنفَّذ تلقائياً ضمن الحدود. B: بشروط تُفحص أولاً. C: ينتظر موافقة المالك. مرفوض: منعته قواعد الأمان.")}</h2>
+        <h2>${icon("task")}ما فعله النظام ${tip("تلقائياً: ينفّذه النظام ضمن حدود الأمان. بعد فحص الشروط: بشروط تُفحص أولاً. بعد موافقتك: ينتظر موافقة المالك. منعته القواعد: رفضته قواعد الأمان.")}</h2>
         ${actionsBlock(d)}
       </section>
     </div>
@@ -127,7 +135,7 @@ function tiles(d) {
   if (full.length) {
     const avg = full.reduce((a, x) => a + x.hours_outside, 0) / full.length;
     out.push(tile("ساعات خارج الحرارة المناسبة (متوسط يومي)", `<span class="num">${num(avg)}</span>`, "ساعة",
-      `على ${full.length} ${full.length === 1 ? "يوم" : "أيام"} قِيست كاملة`));
+      `على ${countAr(full.length, NOUN.day)} قِيست كاملة`));
   } else if (all.length) {
     out.push(tile("ساعات خارج الحرارة المناسبة (متوسط يومي)", "—", "",
       `لا يوم كامل بعد: ${all.length === 1 ? "يوم واحد" : `${all.length} أيام`} بأقل من ${FULL_DAY_H} ساعة قياس`));
@@ -135,7 +143,7 @@ function tiles(d) {
 
   const r = d.response || {};
   out.push(r.count
-    ? tile("زمن الاستجابة (الوسيط)", `<span class="num">${num(r.median_min)}</span>`, "دقيقة", `من ${r.count} ${r.count === 1 ? "حالة" : "حالات"}`,
+    ? tile("زمن الاستجابة (الوسيط)", `<span class="num">${num(r.median_min)}</span>`, "دقيقة", `من ${countAr(r.count, NOUN.case_)}`,
       "الزمن من خروج القسم عن الحالة الطبيعية إلى أول إجراء من النظام.")
     : tile("زمن الاستجابة (الوسيط)", "—", "", "لا حالات في هذه المدة"));
 
@@ -146,9 +154,9 @@ function tiles(d) {
 
   const s = lastSample(d);
   out.push(s
-    ? tile("آخر وزن مقابل المستهدف", `<span class="num">${num(s.mean_g, 0)}</span>`, "غرام",
-      s.target_g ? `المستهدف <span class="num">${num(s.target_g, 0)}</span> غ · ${diffText(s)} · عمر ${num(s.age_days, 0)} يوم` : `عمر ${num(s.age_days, 0)} يوم`)
-    : tile("آخر وزن مقابل المستهدف", "—", "", "لا عيّنة وزن بعد"));
+    ? tile("آخر وزن مقابل المعتاد", `<span class="num">${num(s.mean_g, 0)}</span>`, "غرام",
+      s.target_g ? `المعتاد لهذا العمر <span class="num">${num(s.target_g, 0)}</span> غ · ${diffText(s)} · عمر ${countAr(s.age_days, NOUN.day)}` : `عمر ${countAr(s.age_days, NOUN.day)}`)
+    : tile("آخر وزن مقابل المعتاد", "—", "", "لا عيّنة وزن بعد"));
   return out.join("");
 }
 
@@ -174,10 +182,10 @@ function tempBlock(d) {
 function weightBlock(d) {
   const w = d.weight || {};
   const has = (w.samples || []).length;
-  const src = w.source ? `<p class="hint">الوزن المستهدف من: <span dir="ltr">${esc(w.source)}</span></p>` : "";
+  const src = w.source ? `<p class="hint" title="${esc(w.source)}">الخط المتقطع: الوزن المعتاد لهذا العمر في دليل التربية.</p>` : "";
   if (!(w.curve || []).length && !has) return empty("scale", "لا عيّنة وزن بعد", "زِن عيّنة من «سجل الفوج».");
-  return `<div class="chart-box impact-chart"><canvas id="imWeight" aria-label="الوزن مقابل منحنى المستهدف"></canvas></div>
-    <p class="chart-key"><i class="k-line past"></i>المستهدف حسب العمر <i class="k-dot"></i>متوسط عيّنة</p>
+  return `<div class="chart-box impact-chart"><canvas id="imWeight" aria-label="الوزن مقابل الوزن المعتاد لكل عمر"></canvas></div>
+    <p class="chart-key"><i class="k-line past"></i>الوزن المعتاد لهذا العمر <i class="k-dot"></i>متوسط عيّنة</p>
     ${has ? "" : `<p class="hint">لا عيّنة وزن بعد في هذه المدة. زِن عيّنة من «سجل الفوج» لتظهر هنا.</p>`}${src}`;
 }
 
@@ -188,7 +196,7 @@ function deathBlock(d) {
   const past = m.past || [];
   const chart = daily.length
     ? `<div class="chart-box impact-chart small"><canvas id="imDeaths" aria-label="النفوق اليومي"></canvas></div>`
-    : empty("check", "لم يُسجَّل نفوق في هذه المدة", "إن مات طير فسجّله من «سجل الفوج».");
+    : empty("info", "لم يُسجَّل نفوق في هذه المدة", "إن مات طير فسجّله من «سجل الفوج».");
   const rows = [{ name: "هذا الفوج", n: m.flock || 0, pct: m.pct }, ...past.map(p => ({ name: pastName(p.flock), n: p.mortality, pct: p.pct }))];
   const compare = past.length
     ? `<h3 class="sub-title">هذا الفوج والأفواج السابقة</h3>
@@ -202,7 +210,9 @@ let deathRows = [];
 
 function pastName(id) {
   const n = String(id || "").match(/^past-(\d+)$/);
-  return n ? `الفوج السابق ${n[1]}` : String(id || "فوج سابق");
+  if (n) return `الفوج السابق ${n[1]}`;
+  // a flock ended from «الإعدادات»: its id is its start date
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(id)) ? `فوج بدأ ${String(id).slice(8, 10)}/${String(id).slice(5, 7)}` : String(id || "فوج سابق");
 }
 
 // ---------- energy and night visits ----------
@@ -217,15 +227,15 @@ function energyBlock(d) {
   const rows = [{ name: "هذا الفوج", fuel: e.flock?.fuel, kwh: e.flock?.electricity_kwh },
     ...(e.past || []).map(p => ({ name: pastName(p.flock), fuel: p.fuel, kwh: p.electricity_kwh }))];
   return `<div class="flock-stats">
-      <div><span>زيارات الليل</span><b class="num">${num(nv.week || 0, 0)}</b><small>هذا الأسبوع</small></div>
-      <div><span>زيارات الليل</span><b class="num">${num(nv.flock || 0, 0)}</b><small>في الفوج كله</small></div>
+      <div><span>زيارات الليل هذا الأسبوع</span><b class="num">${num(nv.week || 0, 0)}</b><small>زيارة</small></div>
+      <div><span>زيارات الليل في الفوج كله</span><b class="num">${num(nv.flock || 0, 0)}</b><small>زيارة</small></div>
     </div>
     <table class="impact-table">
       <thead><tr><th>الفوج</th><th>الوقود</th><th>الكهرباء</th></tr></thead>
       <tbody>${rows.map(r => `<tr><th>${esc(r.name)}</th><td>${fuelText(r.fuel)}</td>
         <td>${r.kwh != null && (r.kwh > 0 || r.name === "هذا الفوج") ? `<span class="num">${num(r.kwh, 0)}</span> ك.و.س` : "—"}</td></tr>`).join("")}</tbody>
     </table>
-    ${(e.past || []).length ? "" : `<p class="hint">لا أفواج سابقة مسجّلة للمقارنة.</p>`}`;
+    ${(e.past || []).length ? "" : `<p class="hint">لا أفواج سابقة مسجّلة للمقارنة. يُدخل المالك الوقود والكهرباء من «سجل الفوج».</p>`}`;
 }
 
 // ---------- actions ----------
@@ -233,11 +243,8 @@ function actionsBlock(d) {
   const a = d.actions || {};
   const c = a.by_category || {};
   const total = ["A", "B", "C", "REJECT"].reduce((s, k) => s + (c[k] || 0), 0);
-  return `<div class="flock-stats">
-      <div><span>تلقائي (A)</span><b class="num">${c.A || 0}</b></div>
-      <div><span>بشروط (B)</span><b class="num">${c.B || 0}</b></div>
-      <div><span>بموافقتك (C)</span><b class="num">${c.C || 0}</b></div>
-      <div><span>منعته القواعد</span><b class="num">${c.REJECT || 0}</b></div>
+  return `<div class="flock-stats five">
+${["A", "B", "C", "REJECT"].map(k => `<div title="${esc(CATEGORY[k].tip)}"><span>${CATEGORY[k].label}</span><b class="num">${c[k] || 0}</b></div>`).join("")}
       <div><span>مهام للعامل</span><b class="num">${a.worker_items || 0}</b><small>أكّد منها ${a.worker_confirmed || 0}</small></div>
     </div>
     ${total ? "" : `<p class="hint">لم يقترح النظام إجراءات في هذه المدة.</p>`}`;
@@ -257,6 +264,16 @@ function missingBlock(d) {
 }
 
 // ---------- charts ----------
+/** The period, but never before the chicks arrived: «منذ وصول الصيصان (15/12) إلى 22/12». */
+function rangeText(d) {
+  const to = String(d.to || ""), m = to.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m && d.age_days != null) {
+    const start = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]) - d.age_days * 86_400_000).toISOString().slice(0, 10);
+    if (String(d.from || "") < start) return `منذ وصول الصيصان (${dayText(start)}) إلى ${dayText(d.to)}`;
+  }
+  return `من ${dayText(d.from)} إلى ${dayText(d.to)}`;
+}
+
 function dayText(day) {
   const m = String(day || "").match(/^\d{4}-(\d{2})-(\d{2})$/);
   return m ? `${Number(m[2])}/${Number(m[1])}` : esc(day || "");
@@ -314,7 +331,7 @@ function drawCharts(d) {
     charts.weight = new Chart(wc, {
       type: "scatter",
       data: { datasets: [
-        { type: "line", label: "المستهدف", data: curve.map(p => ({ x: p.age_days, y: p.target_g })),
+        { type: "line", label: "المعتاد لهذا العمر", data: curve.map(p => ({ x: p.age_days, y: p.target_g })),
           borderColor: C.past, borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, tension: .2 },
         { label: "متوسط العيّنة", data: samples.map(s => ({ x: s.age_days, y: s.mean_g, s })),
           backgroundColor: C.primary, borderColor: C.primary, pointRadius: 5, pointHoverRadius: 7 },
@@ -323,8 +340,8 @@ function drawCharts(d) {
         x: { type: "linear", title: { display: true, text: "عمر الفوج (يوم)" }, ticks: { stepSize: 7 } },
         tooltip: { callbacks: { label: c => {
           const s = c.raw.s;
-          return s ? `عيّنة ${s.n} طير، عمر ${num(s.age_days, 0)} يوم: ${num(s.mean_g, 0)} غ (المستهدف ${num(s.target_g, 0)} غ)`
-            : `المستهدف عند ${num(c.parsed.x, 0)} يوم: ${num(c.parsed.y, 0)} غ`;
+          return s ? `عيّنة ${countAr(s.n, NOUN.bird)}، عمر ${countAr(s.age_days, NOUN.day)}: ${num(s.mean_g, 0)} غ (المعتاد ${num(s.target_g, 0)} غ)`
+            : `المعتاد عند ${countAr(c.parsed.x, NOUN.day)}: ${num(c.parsed.y, 0)} غ`;
         } } },
       }),
     });

@@ -213,12 +213,17 @@ def facts(p: dict) -> list[str]:
 def summary_ar(p: dict) -> list[str]:
     """Short Arabic lines for people (dashboard, report)."""
     h = p["heating"]
-    lines = [f"العنبر {'مفتوح الجوانب' if p['house_type'] == 'open' else 'مغلق'}، فيه {p['birds']} طير"
+    lines = [f"العنبر {'مفتوح الجوانب' if p['house_type'] == 'open' else 'مغلق'}، فيه {int(p['birds']):,} طير"
              + (f" ({p['breed']})" if p["breed"] else "")]
     lines.append("التدفئة: بلا" if h["mode"] == "none" else
                  f"التدفئة: {FUEL_AR[h['fuel']]}، {MODE_AR[h['mode']]}، في الأقسام {'، '.join(h['sections'])}")
-    for part, label in (("windows", "الشبابيك"), ("fans", "المراوح"), ("mist", "الرذاذ"), ("pads", "خلايا التبريد")):
-        lines.append(f"{label}: {MODE_AR[p[part]['mode']]}")
+    # the verb agrees with the device (الرذاذ is masculine); an open house never had cooling pads to ask about
+    masc = {"auto": "يشغّله النظام", "manual": "يشغّله العامل بيده", "none": "غير موجود"}
+    parts = [("windows", "الشبابيك", MODE_AR), ("fans", "المراوح", MODE_AR), ("mist", "الرذاذ", masc)]
+    if p["house_type"] != "open":
+        parts.append(("pads", "خلايا التبريد", MODE_AR))
+    for part, label, words in parts:
+        lines.append(f"{label}: {words[p[part]['mode']]}")
     return lines
 
 

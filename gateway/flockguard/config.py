@@ -21,6 +21,7 @@ class Config:
     # birds per section, used for expected water (Aviagen feed x water:feed ratio).
     # 350 matches the simulated mock-up tank (3 L/h at day 21, ~24 °C); set the real count on a farm.
     birds_per_section: int = field(default_factory=lambda: int(_env("FG_BIRDS_PER_SECTION", "350")))
+    camera_still_min: float = field(default_factory=lambda: float(_env("FG_CAMERA_STILL_MIN", "30")))
     # water tank in each section (the mock-up tank and the simulator refill at 20 L)
     tank_capacity_l: float = field(default_factory=lambda: float(_env("FG_TANK_CAPACITY_L", "20")))
     tank_low_fraction: float = field(default_factory=lambda: float(_env("FG_TANK_LOW_FRACTION", "0.25")))
@@ -73,6 +74,11 @@ class Config:
     hold_control: bool = field(default_factory=lambda: _env("FG_HOLD_CONTROL", "1") in ("1", "true", "yes"))
     hold_step_min: float = field(default_factory=lambda: float(_env("FG_HOLD_STEP_MIN", "10")))
     hold_deadband_c: float = field(default_factory=lambda: float(_env("FG_HOLD_DEADBAND_C", "0.5")))
+    # Closing the windows when a section is cold and its air is good (23 Dec): the gateway itself closes them in
+    # small steps down to FG_PURGE_CLOSE_PCT, one step every FG_HOLD_STEP_MIN, only while the ammonia is at or
+    # under FG_CLOSE_NH3_PPM (a margin under the 20 ppm limit, so it doesn't undo a needed ventilation).
+    cold_close: bool = field(default_factory=lambda: _env("FG_COLD_CLOSE", "1") in ("1", "true", "yes"))
+    close_nh3_ppm: float = field(default_factory=lambda: float(_env("FG_CLOSE_NH3_PPM", "15")))
     # Humidity purge (16 Dec): a closed winter house gets too humid. The gateway raises the stove until the
     # house is FG_PURGE_RISE_C above the target (a heat reserve), opens the windows to FG_PURGE_OPEN_PCT, and
     # closes them again when the air is dry enough, the house cools to the target, or the time is up.

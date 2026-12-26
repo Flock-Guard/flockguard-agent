@@ -15,21 +15,25 @@ import * as reportPage from "./pages/report.js";
 import * as tasks from "./pages/tasks.js";
 import * as flockPage from "./pages/flock.js";
 import * as house from "./pages/house.js";
+import * as settingsPage from "./pages/settings.js";
 import * as impact from "./pages/impact.js";
-import { can } from "./perm.js";
+import * as how from "./pages/how.js";
+import { can, isWorker } from "./perm.js";
+import { setHeaterLevels, setAbsentDevices, countAr, NOUN } from "./labels.js";
 import { toast, confirmBox } from "./ui.js";
 import * as portal from "./portal.js";
+import { initialsOf } from "./initials.js";
+import { maybeStartTour, startTour } from "./tour.js";
 
 const REFRESH_MS = 30_000;
 const HISTORY_HOURS = 48;               // today plus yesterday, for water comparisons and charts
 const HISTORY_RELOAD_MS = 5 * 60_000;   // full history every 5 min; in between, add the latest reading
-const PAGES = { overview, approvals, tasks, flock: flockPage, report: reportPage, impact, log, house, farms: farmsPage, team, admin, account };
+const PAGES = { overview, approvals, tasks, flock: flockPage, report: reportPage, impact, log, house, settings: settingsPage, how, farms: farmsPage, team, admin, account };
 // pages that show one house's gateway data; the others work without a house
-const HOUSE_PAGES = new Set(["overview", "approvals", "tasks", "flock", "report", "impact", "log", "house"]);
+const HOUSE_PAGES = new Set(["overview", "approvals", "tasks", "flock", "report", "impact", "log", "house", "settings"]);
 const HOUSE_RELOAD_MS = 10 * 60_000;   // the house profile changes rarely; saving updates it at once
 const HEALTH_MS = 20_000;               // GET /health: each part of the system working or not
 
-const FARM_KIND = { real: "مزرعة حقيقية", sim: "محاكاة" };
 
 const state = {
   me: null,           // the signed-in person behind the portal, or null without a portal (dev_server.py)
@@ -98,7 +102,7 @@ async function chooseFarm() {
 function renderFarms() {
   if (!state.farms) return;
   const opt = f => `<option value="${esc(f.id)}"${f.id === state.farm.id ? " selected" : ""}>` +
-    `${esc(state.me ? (f.house || f.name) : f.name)} · ${FARM_KIND[f.kind] || esc(f.kind || "")}${f.online === false ? " · غير متصلة" : ""}</option>`;
+    `${esc(state.me ? (f.house || f.name) : [f.name, f.house].filter(Boolean).join(" · "))}${f.online === false ? " · غير متصل" : ""}</option>`;
   if (state.me) {                    // behind the portal: houses grouped by farm (and customer for the admin)
     const groups = new Map();
     for (const f of state.farms) {
@@ -111,10 +115,11 @@ function renderFarms() {
     $("farm").innerHTML = state.farms.map(opt).join("");
   }
   const farm = state.farm;
-  $("brandSub").textContent = [farm.name, farm.note].filter(Boolean).join(" · ");
-  document.title = `${farm.name} · لوحة تحكم FlockGuard`;
+  // the farm and house as the owner named them; the note is for the team only (never «التوأم الرقمي» on screen)
+  $("brandSub").textContent = [farm.farm || farm.name, farm.house].filter(Boolean).join(" · ");
+  setTitle();
   const viewer = $("viewer");
-  viewer.hidden = !farm.viewer_port;
+  viewer.hidden = !farm.viewer_port || !state.health?.demo || isWorker(state);   // the 3D house is for demos only
   // The 3D viewer is served over plain HTTP on its own port, also when the dashboard is behind HTTPS.
   if (farm.viewer_port) viewer.href = `http://${location.hostname}:${farm.viewer_port}/`;
 }
@@ -136,7 +141,10 @@ function currentPage() {
 }
 
 function allowed(name) {
-  if (name === "impact") return !state.me || ["owner", "admin"].includes(state.me.role);   // the portal gives the worker 404
+  if (name === "impact") return !isWorker(state) && (!state.me || ["owner", "admin"].includes(state.me.role));   // the portal gives the worker 404
+  if (name === "approvals") return !isWorker(state);      // the worker never approves: no tab, no page
+  if (name === "settings") return !isWorker(state);       // «الإعدادات» is the owner's page (also in the ?role=worker preview)
+  if (name === "report" || name === "log" || name === "how") return !isWorker(state);   // reports and the agent's reasoning are the owner's
   if (name === "team") return state.me?.role === "owner";
   if (name === "admin") return state.me?.role === "admin";
   if (name === "farms" || name === "account") return !!state.me;
@@ -174,6 +182,12 @@ function show(name) {
 
 // Passed to every page: lets a page ask for an immediate refresh (after approving, say).
 const ctx = { refresh: () => refresh(), rerender: () => render(), openHouse };
+// «جولة سريعة» replays the first-visit tour from the home page
+document.addEventListener("click", e => {
+  if (!e.target.closest("[data-tour]")) return;
+  document.querySelector(".more-sheet.open, .nav.open")?.classList.remove("open");
+  if (currentPage() !== "overview") { location.hash = "#overview"; setTimeout(startTour, 700); } else startTour();
+});
 
 function render() {
   const name = currentPage();
@@ -181,29 +195,45 @@ function render() {
   if (HOUSE_PAGES.has(name) && state.me && !state.farm) {
     el.innerHTML = `<div class="placeholder">لا يوجد عنبر مفتوح لحسابك بعد.</div>`;
   } else {
-    PAGES[name].render(el, state, ctx);
+    try { PAGES[name].render(el, state, ctx); if (name === "overview" && state.readings) maybeStartTour(); }
+    catch (e) {                         // one page's bug must not freeze the menu, header and the other pages
+      console.error(e);
+      el.innerHTML = `<div class="placeholder">تعذّر عرض هذه الصفحة الآن. حدّث الصفحة، وإن تكرّر ذلك أخبر فريق FlockGuard.</div>`;
+    }
   }
   renderChrome();
 }
 
+// net.lastGood is the phone's clock; ago() measures on the gateway's: move it over before comparing
+const goodAt = net => new Date(api.serverNow().getTime() - (Date.now() - net.lastGood));
+
+// the tab says where you are, with a count when approvals wait: «(2) الموافقات · مزرعتي · FlockGuard»
+function setTitle() {
+  const page = $("pageTitle")?.textContent?.trim();
+  const place = state.farm && HOUSE_PAGES.has(currentPage()) ? (state.farm.farm || state.farm.name) : (state.me?.customer?.name || "");
+  const n = !isWorker(state) ? (state.pending || []).length : 0;
+  document.title = `${n ? `(${n}) ` : ""}${[page, place, "FlockGuard"].filter(Boolean).join(" · ")}`;
+}
+
 function renderChrome() {
+  setTitle();
   const net = api.netState();
   const offline = !net.online;
   const live = $("live");
   live.classList.toggle("ok", !offline && !state.error && !!state.updated);
   live.classList.toggle("bad", offline || !!state.error);
   $("liveText").textContent = offline
-    ? `غير متصل${net.lastGood ? ` · آخر تحديث ${ago(new Date(net.lastGood))}` : ""}`
-    : state.error ? "غير متصل بالبوابة"
-    : state.updated ? `مباشر · آخر تحديث ${ago(state.updated)}` : "جارٍ الاتصال…";
+    ? `غير متصل${net.lastGood ? ` · آخر تحديث ${ago(goodAt(net))}` : ""}`
+    : state.error ? "غير متصل بالمدجنة"
+    : state.updated ? (ago(state.updated) === "الآن" ? "مباشر · محدَّث الآن" : `مباشر · آخر تحديث ${ago(state.updated)}`) : "جارٍ الاتصال…";
 
   // the connection banner: on every page while there is no connection or something waits to be sent
   const banner = $("banner");
   banner.className = "banner";
   if (offline || net.outbox) {
     banner.classList.add("offline");
-    const age = net.lastGood ? ` · تعرض آخر بيانات وصلت ${ago(new Date(net.lastGood))}` : ". سنحاول مجدداً كل 30 ثانية.";
-    banner.innerHTML = (offline ? `لا اتصال بالبوابة${esc(age)}` : "عاد الاتصال، جارٍ إرسال ما حُفظ على الجهاز…")
+    const age = net.lastGood ? ` · تعرض آخر بيانات وصلت ${ago(goodAt(net))}` : ". سنحاول مجدداً كل 30 ثانية.";
+    banner.innerHTML = (offline ? `لا اتصال بالمدجنة${esc(age)}` : "عاد الاتصال، جارٍ إرسال ما حُفظ على الجهاز…")
       + (net.outbox ? ` <span class="queued">بانتظار الإرسال: <span class="num">${net.outbox}</span></span>` : "");
     banner.hidden = false;
   } else if (backUntil > Date.now()) {
@@ -213,7 +243,7 @@ function renderChrome() {
   } else if (state.error && HOUSE_PAGES.has(currentPage())) {
     banner.textContent = state.farm
       ? `بوابة «${state.farm.name}» غير متصلة${state.error === api.OFFLINE ? "" : ` (${state.error})`}. سنحاول مجدداً كل 30 ثانية.`
-      : `${state.error}. تأكد أن البوابة تعمل؛ سنحاول مجدداً كل 30 ثانية.`;
+      : `${state.error}. تأكّد أن جهاز المدجنة يعمل؛ سنحاول مجدداً كل 30 ثانية.`;
     banner.hidden = false;
   } else banner.hidden = true;
   renderHealth(offline);
@@ -224,9 +254,9 @@ function renderChrome() {
       : [state.me?.customer?.name, state.me?.role_ar].filter(Boolean).join(" · ");
   } else if (state.me && state.farm) {
     $("crumb").textContent = [state.farm.farm, state.farm.house].filter(Boolean).join(" · ")
-      + (g ? ` · عمر الفوج ${num(g.age_days, 0)} يوم · الهدف ${num(g.target_temp_c)} °م` : "");
+      + (g ? ` · عمر الفوج ${countAr(g.age_days, NOUN.day)} · الهدف ${num(g.target_temp_c)} °م` : "");
   } else $("crumb").textContent = g
-    ? `عمر الفوج ${num(g.age_days, 0)} يوم · الحرارة المطلوبة ${num(g.target_temp_c)} °م`
+    ? `عمر الفوج ${countAr(g.age_days, NOUN.day)} · الحرارة المطلوبة ${num(g.target_temp_c)} °م`
       + (g.target_source === "owner override" ? " (بأمر المالك)" : "")
     : "عمر الفوج: …";
 
@@ -250,22 +280,26 @@ function renderChrome() {
   if (rd === "stale" || rd === "none") setDot("sysSensors", "bad", "لا قراءات حديثة");
   else if (rd === "partial") setDot("sysSensors", "warn", "بعضها لا يرسل");
   else setDot("sysSensors", !sections.length ? "" : faults ? "bad" : "ok", !sections.length ? "…" : faults ? `${faults} عطل` : "سليمة");
-  const [wCls, wText] = weatherDot(h?.weather);
+  const [wCls, wText] = weatherDot(h?.weather, !!h?.demo);
   setDot("sysWeather", gwDown ? "" : wCls, gwDown ? "—" : wText);
   const [lCls, lText] = llmDot(h?.llm);
   setDot("sysLlm", gwDown ? "" : lCls, gwDown ? "—" : lText);
 
   // «إعادة العرض»: only on a demo gateway; behind the portal only for the platform admin,
   // with dev_server.py for everyone unless the page is read-only
+  // «حالة النظام» is the team's checklist: only the platform admin sees it; everyone else gets the red line
+  // above the page (the health strip) only when something is broken
+  $("sysBox").hidden = state.me?.role !== "admin";
+
   const mayReset = !!(state.health?.demo) && (state.me ? state.me.role === "admin" : !state.readOnly);
   document.querySelectorAll("[data-reset]").forEach(b => { b.hidden = !mayReset; });
 }
 
 const SIM_WEATHER = new Set(["fixed", "simulation", "sim", "offline"]);
 
-function weatherDot(w) {
+function weatherDot(w, demo) {
   if (!w) return ["", "…"];
-  if (w.state === "offline_source" || SIM_WEATHER.has(w.source)) return ["ok", "طقس المحاكاة"];
+  if (w.state === "offline_source" || SIM_WEATHER.has(w.source)) return ["ok", demo ? "طقس المحاكاة" : "يعمل"];
   return { ok: ["ok", "يعمل"], stale: ["warn", "آخر توقعات"], down: ["bad", "متعذّر"] }[w.state] || ["", "لم يُجلب بعد"];
 }
 
@@ -294,11 +328,11 @@ function healthProblems(h) {
   }
   const l = h.llm || {};
   if (l.state === "down") {
-    out.push({ text: `الذكاء الاصطناعي متوقف: ${LLM_WHY[l.kind] || LLM_WHY.other}. القواعد والتحكم بالحرارة والإنذارات تعمل كالمعتاد.`, bad: false });
+    out.push({ text: `المساعد متوقف: ${LLM_WHY[l.kind] || LLM_WHY.other}. التحكم بالحرارة والإنذارات شغّال كالمعتاد.`, bad: false });
   }
   const w = h.weather || {};
   if (!(w.state === "offline_source" || SIM_WEATHER.has(w.source))) {
-    if (w.state === "stale") out.push({ text: "لا إنترنت للطقس: يستعمل الوكيل آخر توقعات وصلت.", bad: false });
+    if (w.state === "stale") out.push({ text: "لا إنترنت للطقس: يستعمل المساعد آخر توقعات وصلت.", bad: false });
     else if (w.state === "down") out.push({ text: "تعذّر جلب الطقس.", bad: false });
   }
   return out;
@@ -320,7 +354,9 @@ async function loadHealth() {
     const h = await api.getHealth();
     if (h) state.health = h; else { state.healthMissing = true; state.health = null; }
   } catch { /* no connection: the banner covers it; keep the last answer for the sidebar */ }
+  renderFarms();          // the 3D link shows only on a demo
   renderChrome();
+  if (currentPage() === "overview") render();   // the assistant's state shows before anyone types
 }
 
 // a short note when the connection comes back
@@ -342,7 +378,7 @@ window.addEventListener("fg-net", e => {
 window.addEventListener("fg-outbox", e => {
   const { count, sent = 0, dropped = 0 } = e.detail;
   if (!count && (sent || dropped)) {
-    showBack(dropped ? `عاد الاتصال وأُرسل ما حُفظ على الجهاز. لم تقبل البوابة ${dropped} منها (ربما سُجّلت من قبل).`
+    showBack(dropped ? `عاد الاتصال وأُرسل ما حُفظ على الجهاز. لم يقبل النظام ${dropped} منها (ربما سُجّلت من قبل).`
       : "عاد الاتصال، أُرسل كل شيء.");
     refresh();
   } else renderChrome();
@@ -375,8 +411,10 @@ function setDot(id, cls, text) {
   el.textContent = text;
 }
 
+let refreshSeq = 0;
 async function refresh() {
   if (state.me && !state.farm) { render(); return; }   // nothing to poll
+  const my = ++refreshSeq;            // a slower, older refresh never overwrites a newer one
   if (state.farms) refreshFarms();   // online / offline in the farm list; doesn't hold up the readings
   try {
     // Each approval carries its action, so the approvals page needs no /actions
@@ -389,17 +427,21 @@ async function refresh() {
       api.getWater().catch(err => { if (err.status === 0) throw err; return null; }),
       api.getActions().catch(err => { if (err.status === 0) throw err; return state.actions; }),
     ]);
-    await updateHistory(readings);
+    await updateHistory(readings).catch(() => {});   // charts can wait; the readings must still show
+    if (my !== refreshSeq) return;
     // without a connection the answers are the phone's last copies: say so and keep their age
     const net = api.netState();
     Object.assign(state, { readings, guidance, pending, approvals, water, actions,
-      updated: net.online ? api.serverNow() : (net.lastGood ? new Date(net.lastGood) : state.updated),
+      updated: net.online ? api.serverNow() : (net.lastGood ? goodAt(net) : state.updated),
       error: net.online ? null : api.OFFLINE });
     await loadHouse();
   } catch (err) {
+    if (my !== refreshSeq) return;
     state.error = err.message;
   }
   render();
+  // the camera comes after: on a slow connection it must never hold up the temperatures
+  if (!state.error && await loadCamera(my) && currentPage() === "overview") render();
 }
 
 let houseLoaded = 0, wizardOffered = false;
@@ -410,6 +452,8 @@ async function loadHouse() {
     const h = await api.getHouse();
     houseLoaded = Date.now();
     if (h) state.house = h; else state.houseMissing = true;
+    setHeaterLevels(h?.profile?.heating?.levels);       // «الدفاية إلى المستوى 2» or «تشغيل الدفاية»
+    setAbsentDevices(h?.profile);
   } catch { /* try again on the next refresh */ }
   // First sign-in of an owner whose house was never set up: the short wizard, once per visit.
   if (!wizardOffered && state.me && state.house && state.house.configured === false && can(state, "house")
@@ -419,13 +463,35 @@ async function loadHouse() {
   }
 }
 
+// The top-view camera (camera branch): only when the gateway has one; a gateway without /camera is asked once.
+// True when there is something new to draw; an answer that arrives after a newer refresh began is dropped.
+async function loadCamera(my) {
+  if (state.cameraMissing) return false;
+  try {
+    const c = await api.getCamera();
+    if (!c) { state.cameraMissing = true; state.camera = null; return false; }
+    if (!c.enabled) {
+      const was = !!state.camera?.enabled;
+      if (my === refreshSeq) state.camera = c;
+      return was && my === refreshSeq;
+    }
+    const ids = Object.keys(c.sections || {}).filter(s => c.sections[s].frames);
+    const frames = await Promise.allSettled(ids.map(s => api.getCameraFrame(s)));
+    if (my !== refreshSeq) return false;
+    state.camera = c;                      // the words and the drawing change together
+    state.cameraFrames = Object.fromEntries(ids.map((s, i) => [s, frames[i].status === "fulfilled" ? frames[i].value : null]));
+    return true;
+  } catch { return false; /* keep the last one; try again on the next refresh */ }
+}
+
 let historyLoaded = 0;
 
 async function updateHistory(readings) {
   const sections = Object.keys(readings);
   if (Date.now() - historyLoaded > HISTORY_RELOAD_MS || sections.some(s => !state.history[s])) {
-    const lists = await Promise.all(sections.map(s => api.getHistory(s, HISTORY_HOURS)));
-    sections.forEach((s, i) => { state.history[s] = lists[i]; });
+    // one section that fails (offline, too big to keep, an error) keeps its old list
+    const lists = await Promise.allSettled(sections.map(s => api.getHistory(s, HISTORY_HOURS)));
+    sections.forEach((s, i) => { state.history[s] = lists[i].status === "fulfilled" ? lists[i].value : (state.history[s] || []); });
     historyLoaded = Date.now();
     return;
   }
@@ -446,8 +512,10 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") setMore(fals
 document.addEventListener("click", e => {
   if (document.body.classList.contains("more-open") && !e.target.closest(".sidebar")) setMore(false);
 });
-setInterval(refresh, REFRESH_MS);
-setInterval(loadHealth, HEALTH_MS);
+// a tab in the background doesn't poll (and doesn't keep the assistant "watched"); it catches up when shown
+setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
+setInterval(() => { if (!document.hidden) loadHealth(); }, HEALTH_MS);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); loadHealth(); } });
 setInterval(renderChrome, 5_000);   // keeps "آخر تحديث قبل …" ticking between refreshes
 
 // ---------- the portal: who is signed in ----------
@@ -461,13 +529,39 @@ if (me) {
   document.body.dataset.portal = "1";
   $("account").hidden = false;
   $("meName").textContent = me.name;
+  if (me.role === "admin") {                      // new account requests wait in «الإدارة»
+    portal.call("GET", "/api/admin/requests").then(rows => {
+      const n = (rows || []).filter(r => r.status === "pending").length;
+      $("reqBadge").hidden = !n; $("reqBadge").textContent = n;
+    }).catch(() => {});
+  }
   $("meRole").textContent = [me.role_ar, me.customer?.name].filter(Boolean).join(" · ");
+  setupMeMenu(me);
   document.querySelectorAll("[data-portal]").forEach(a => { a.hidden = false; });
   document.querySelectorAll("[data-role]").forEach(a => { a.hidden = a.dataset.role !== me.role; });
   document.querySelectorAll("[data-boss]").forEach(a => { a.hidden = !["owner", "admin"].includes(me.role); });
   document.querySelectorAll("#logout, [data-logout]").forEach(b => b.addEventListener("click", async () => {
+    // entries logged without a connection must not vanish on sign-out: send them first, or ask
+    await api.flushOutbox().catch(() => {});
+    const left = api.pending().length;
+    if (left && !await confirmBox({ title: "قيود لم تُرسل بعد",
+      text: `${countAr(left, NOUN.record)} على هذا الجهاز لم تصل إلى المدجنة (لا اتصال). إن خرجت الآن ستُحذف.`,
+      ok: "اخرج واحذفها", cancel: "ابقَ حتى تُرسل", danger: true })) return;
     try { await portal.logout(); } finally { api.clearCache(); location.href = "login.html"; }
   }));
+}
+
+// the look: soft cards for the things people act on or read as one unit (default), ?look=open = no cards; kept on this device
+{
+  const q = new URLSearchParams(location.search).get("look");
+  if (q === "mixed" || q === "open") localStorage.setItem("fg-look", q);
+  if (localStorage.getItem("fg-look") !== "open") document.body.classList.add("look-mixed");   // the default look
+}
+
+// the worker's screen (also the ?role=worker preview without a portal): no approvals, no impact
+if (isWorker(state)) {
+  document.body.classList.add("role-worker");
+  document.querySelectorAll('[data-page="approvals"], [data-page="impact"], [data-boss]').forEach(a => { a.hidden = true; });
 }
 
 await chooseFarm();
@@ -479,3 +573,22 @@ loadHealth();
 window.fg = { api, state, refresh, portal };
 
 watchBidi();   // numbers with units and English names keep their order inside Arabic lines
+
+// ---------- the account icon in the header: initials, and a small menu ----------
+
+function setupMeMenu(me) {
+  const box = $("meMenu"), btn = $("meBtn"), pop = $("mePop");
+  box.hidden = false;
+  const paint = who => {
+    $("meInitials").textContent = $("mePopInitials").textContent = initialsOf(who.name);
+    $("mePopName").textContent = who.name;
+    $("mePopRole").textContent = [who.role_ar, who.customer?.name].filter(Boolean).join(" · ");
+  };
+  paint(me);
+  window.addEventListener("fg:me", e => { paint(e.detail); $("meName").textContent = e.detail.name; });
+  const open = on => { pop.hidden = !on; btn.setAttribute("aria-expanded", String(on)); if (on) pop.querySelector("a:not([hidden]), button")?.focus(); };
+  btn.addEventListener("click", e => { e.stopPropagation(); open(pop.hidden); });
+  pop.addEventListener("click", e => { if (e.target.closest("a")) open(false); });
+  document.addEventListener("click", e => { if (!pop.hidden && !box.contains(e.target)) open(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !pop.hidden) { open(false); btn.focus(); } });
+}

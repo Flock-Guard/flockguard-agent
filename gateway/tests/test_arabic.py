@@ -151,7 +151,7 @@ def test_emergency_message_is_arabic():
     msg = next(t for t in people_texts(gw) if "انتهت مهلة" in t)
     assert "الصفارة تشغيل" in msg and "المراوح" in msg and "نُفّذ" in msg
     assert english_words(msg) == set(), msg
-    assert any(m["to"] == "worker" and "حالة حرجة" in m["text"] for m in gw.notifier.sent)
+    assert any(m["to"] == "worker" and "«تم»" in m["text"] for m in gw.notifier.sent)   # an instruction, not the alarm
 
 
 def test_water_alert_and_report_are_arabic():

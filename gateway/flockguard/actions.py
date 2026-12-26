@@ -60,6 +60,24 @@ ContextProvider = Callable[[str | None], Context]
 
 log = logging.getLogger("flockguard.actions")
 
+def urgent_task_ar(sec: str, ctx: "Context", temp, target) -> str:
+    """The worker's task in a critical state: one plain instruction (what to do, where) with the
+    temperature now, not the alarm text. The owner's message carries the problems and the cause."""
+    r = ctx.reading or {}
+    now = f" الحرارة الآن {temp:.1f} °م." if isinstance(temp, (int, float)) else ""
+    vent_all = "شغّل المراوح" if ctx.has_fans else "افتح الشبابيك"
+    if not r or not r.get("ok", True):
+        return f"افحص الحساس في القسم {sec} وتأكد أنه موصول، وانظر إلى الطيور: هل تلهث أو تتجمّع؟ ثم اضغط «تم»."
+    if temp is not None and target is not None and temp - target >= 3:
+        return (f"{vent_all} في القسم {sec} كلها، "
+                f"وابعد الطيور عن الزوايا.{now} ثم اضغط «تم».")
+    if temp is not None and target is not None and temp < target - ref.TEMP_BAND:
+        return (f"تأكد أن الدفاية في القسم {sec} تعمل، وأغلق الشبابيك "
+                f"وسدّ تيارات الهواء، وقرّب الصيصان من الدفاية.{now} ثم اضغط «تم».")
+    return (f"{vent_all} في القسم {sec} قليلاً لتجديد الهواء، وقلّب الفرشة المبلولة أو بدّلها.{now} "
+            f"ثم اضغط «تم».")
+
+
 class ActionRunner:
     def __init__(self, db: DB, bus, notifier, ctx_provider: ContextProvider, approval_timeout_min: int = 30):
         self.db, self.bus, self.notifier = db, bus, notifier
@@ -218,10 +236,9 @@ class ActionRunner:
         above its target, and more ventilation when it is not cold. Each still goes through the
         rules engine. Used when an approval expires in a critical state, and when the agent
         cannot run in a critical state (no model, the model's service down, or a run cap)."""
-        plan = [{"device": "alarm", "value": 1},
-                {"device": "worker_task", "value": f"حالة حرجة في القسم {sec}: {'؛ '.join(problems)}. "
-                                                    f"افحص العنبر فوراً ({cause_ar})."}]
         temp, target = (ctx.reading or {}).get("temp"), ctx.target_temp
+        plan = [{"device": "alarm", "value": 1},
+                {"device": "worker_task", "value": urgent_task_ar(sec, ctx, temp, target)}]
         if temp is not None and target is not None and temp > target and float(ctx.devices.get("heater", 0) or 0) > 0:
             plan.append({"device": "heater", "value": 0})
         heat = ctx.devices.get("heater")
@@ -283,10 +300,11 @@ class ActionRunner:
             text = f"**{title}{where}**\n{steps_list(str(action.get('value') or ''))}"
             if dev == "worker_task" and action.get("reason"):
                 text += f"\n\n**السبب:** {action.get('reason')}"
-        self.notifier.send(text, to=to)
+        sent = self.notifier.send(text, to=to) is not False
         self.db.set_action_status(action_id, "done")
-        self.db.log("message_sent", sec, action_id=action_id, device=dev, to=to)
-        return {"status": "done", "action_id": action_id}
+        self.db.log("message_sent", sec, action_id=action_id, device=dev, to=to, **({} if sent else {"telegram_failed": True}))
+        return {"status": "done", "action_id": action_id,
+                **({} if sent else {"note": "Telegram could not be reached: this is only in the dashboard, say so"})}
 
     def _assign_manual(self, action_id: int, action: dict) -> dict:
         """This house works the device by hand: tell the worker what to do and wait for "done"."""

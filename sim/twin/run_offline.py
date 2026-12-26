@@ -1,5 +1,5 @@
 """Step 1 check: run the physics alone (no MQTT, no agent) and confirm that every
-device moves the air in the right direction (test case 8 in simulation-experiment-1.md).
+device moves the air in the right direction (test case 8 of the first simulation experiment).
 
     python run_offline.py            # checks + plots into out/
     python run_offline.py --minutes 60

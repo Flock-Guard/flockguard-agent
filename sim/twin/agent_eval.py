@@ -1,4 +1,4 @@
-"""Send 25 judge-style inputs (not in docs/phase2/live-check.md) to a running gateway, one after
+"""Send 25 judge-style inputs (not in the live-check set) to a running gateway, one after
 another, and save every run: answer, tool trace, time, LLM calls and tokens, approvals. Used for #107.
 
     python agent_eval.py --api http://127.0.0.1:8018 --out eval.jsonl [--only hello today]

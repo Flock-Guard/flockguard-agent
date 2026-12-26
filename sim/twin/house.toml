@@ -51,7 +51,7 @@ water_gs = 20.0          # all nozzles of one sector together (~72 L/h of foggin
 efficiency = 0.7         # share that evaporates in dry air
 
 [flock]
-birds = 1500             # whole house at the start (about 12.5 birds/m² at day 7); change it live with {"birds": N}
+birds = 360              # whole house at the start: every drawn chick is one bird, 1 a m², 120 a sector; change it live with {"birds": N}
 age_days = 7
 weight_kg = 0.18
 sensible_fraction = 0.6
@@ -64,7 +64,8 @@ ml_per_bird_day = 45.0
 
 [litter]
 nh3_mg_m2h = 25.0       # young chicks, fresh litter
-nh3_ref_birds = 1500.0  # the rate above is for this many birds at 0.18 kg (day 7); heavier birds give more
+nh3_ref_birds = 360.0   # the rate above is for this many birds at 0.18 kg (day 7); heavier birds give more.
+                        # A demo choice: the small flock keeps the ammonia of a fully stocked house (it was 1500 birds)
 nh3_temp_coef = 0.07
 wet_spot = false
 wet_spot_xy = [14.0, 3.0] # in sector 2, south side, under a drinker line
@@ -90,9 +91,18 @@ rh = 60.0
 co2_ppm = 1500.0
 nh3_ppm = 6.0
 
+[camera]                 # simulated OAK-D Lite top view per section (camera.py); house_node.py --camera turns it on
+enabled = false
+mount_h_m = 2.95         # just under the 3 m eave: sees about 4.1 x 3.1 m (a tenth of a section)
+aim = "stove"            # or [x_in_sector_m, y_m]
+miss_rate = 0.05         # assumptions until measured on the real camera
+merge_m = 0.12
+noise_m = 0.03
+every_s = 60.0
+
 [chicks]
-birds_per_agent = 4.0     # each simulated chick stands for this many birds
-max_agents = 1500         # upper limit on simulated chicks (6000 birds)
+birds_per_agent = 1.0     # each simulated chick is one bird
+max_agents = 1500         # upper limit on simulated chicks
 max_speed_ms = 0.12
 wind_chill_c_per_ms = 5.0 # young chicks feel moving air as colder
 step_s = 1.0

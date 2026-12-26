@@ -4,8 +4,12 @@
 //   approve, goal, house, energy   the owner (and the platform admin); dev_server.py unless read-only
 //   log (deaths, weights), done    the owner, the admin and the worker; dev_server.py unless read-only
 
+// dev_server.py only: ?role=worker previews the worker's screen (the server still lets every request through)
+const PREVIEW = new URLSearchParams(location.search).get("role") === "worker" ? "worker" : null;
+
 export function role(state) {
   if (state.me) return state.me.role;                 // admin | owner | worker
+  if (PREVIEW) return PREVIEW;
   return state.readOnly ? "viewer" : "owner";         // dev_server.py: no sign-in
 }
 

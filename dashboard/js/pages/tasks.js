@@ -6,10 +6,10 @@
 
 import * as api from "../api.js";
 import { serverNow } from "../api.js";
-import { clock, esc, ago } from "../format.js";
+import { clock, esc, ago, num, farmMidnight } from "../format.js";
 import { describeAction } from "../labels.js";
-import { icon, empty } from "../bits.js";
-import { toast, confirmBox } from "../ui.js";
+import { icon, empty, skeleton } from "../bits.js";
+import { toast, confirmBox, errorText } from "../ui.js";
 import { can, isWorker } from "../perm.js";
 
 const TASK_DEVICES = new Set(["worker_task", "isolate_section", "feed_schedule"]);
@@ -47,7 +47,7 @@ export function stillOpen(state) {
 const knowsTodo = state => (state.actions || []).some(a => "todo" in a);
 
 function finishedToday(state) {
-  const midnight = new Date(serverNow()); midnight.setHours(0, 0, 0, 0);
+  const midnight = farmMidnight();
   const acts = state.actions || [];
   if (knowsTodo(state)) {
     return acts.filter(a => a.todo === false && a.confirmed_at && a.confirmed_at * 1000 >= midnight.getTime())
@@ -58,11 +58,27 @@ function finishedToday(state) {
 
 const busyIds = new Set();
 let root = null, st = null, ctx = null;
+let redraw = () => {};       // the page or the worker's home: whichever shows the list now
+
+/** Only the open tasks with their big «تم», for the worker's home page. */
+export function mountList(el, state, context) {
+  st = state; ctx = context;
+  redraw = () => mountList(el, state, context);
+  if (!state.actions) { el.innerHTML = skeleton("list", 2); return; }
+  const open = openTasks(state);
+  const mayDone = can(state, "done") && knowsTodo(state);
+  const waiting = waitingIds();
+  el.innerHTML = open.length ? open.map(a => taskCard(a, mayDone, waiting.has(a.id))).join("")
+    : `<div class="card">${empty("check", "لا توجد مهام مفتوحة", "عندما يحتاج العنبر عملاً باليد تظهر المهمة هنا")}</div>`;
+  el.querySelectorAll("[data-done]").forEach(b => b.addEventListener("click", () => markDone(b)));
+}
 
 export function render(el, state, context) {
   root = el; st = state; ctx = context;
+  redraw = () => render(root, st, ctx);
   if (!state.actions) {
-    root.innerHTML = `<div class="placeholder">${state.error ? "لا توجد بيانات: البوابة غير متصلة." : "جارٍ التحميل…"}</div>`;
+    root.innerHTML = state.error && !state.updated ? `<div class="placeholder">لا توجد بيانات: المدجنة غير متصلة.</div>`
+      : `<div class="stack narrow">${skeleton("list", 3)}</div>`;
     return;
   }
   const open = openTasks(state);
@@ -71,10 +87,11 @@ export function render(el, state, context) {
   const worker = isWorker(state);
   const waiting = waitingIds();
   root.innerHTML = `
-    <div class="stack narrow">
+    <div class="stack wide-page tasks-page">
       <p class="page-lead">${worker
-        ? "عندما يحتاج العنبر عملاً باليد يرسل الوكيل مهمة إلى هنا. أنجز المهمة، ثم اضغط «تم»."
-        : "ما يحتاج عملاً باليد في العنبر: مهام يرسلها الوكيل، وأجهزة يشغّلها العامل بيده. يضغط العامل «تم» بعد إنجازها."}</p>
+        ? "عندما يحتاج العنبر عملاً باليد يرسل المساعد مهمة إلى هنا. أنجز المهمة، ثم اضغط «تم»."
+        : "ما يحتاج عملاً باليد في العنبر: مهام يرسلها المساعد، وأجهزة يشغّلها العامل بيده. يضغط العامل «تم» بعد إنجازها."}</p>
+      <div class="two-col">
       <section class="stack" aria-labelledby="tkOpen">
         <div class="title-row"><h2 class="section-title" id="tkOpen">${worker ? "مهامك الآن" : "بانتظار العامل"}</h2>${open.length ? `<span class="count">${open.length}</span>` : ""}</div>
         ${open.length ? open.map(a => taskCard(a, mayDone, waiting.has(a.id))).join("")
@@ -84,8 +101,9 @@ export function render(el, state, context) {
         <h2 id="tkDone">${icon("check")}${knowsTodo(state) ? "أُنجزت اليوم" : "مهام اليوم"}</h2>
         ${done.length ? `<ul class="done-list">${done.map(a => `<li>${icon("check")}<span><b>${esc(taskText(a))}</b>
             <small class="muted">${a.section ? `القسم ${esc(a.section)} · ` : ""}${a.confirmed_at ? `تمّت ${clock(new Date(a.confirmed_at * 1000))}` : `أُرسلت للعامل ${clock(a.time)}`}</small></span></li>`).join("")}</ul>`
-          : empty("task", "لا شيء بعد اليوم")}
+          : empty("task", "لم تُنجَز مهام اليوم بعد")}
       </section>
+      </div>
     </div>`;
   root.querySelectorAll("[data-done]").forEach(b => b.addEventListener("click", () => markDone(b)));
 }
@@ -98,7 +116,7 @@ function taskCard(a, mayDone, waiting) {
       <span class="task-ico">${icon(manual ? deviceIcon(a.device) : "task")}</span>
       <div>
         <p class="task-text">${esc(taskText(a))}</p>
-        <p class="task-meta">${a.section ? `القسم ${esc(a.section)} · ` : ""}${manual ? "جهاز يُشغَّل باليد · " : ""}منذ ${esc(ago(a.time).replace(/^قبل /, ""))}</p>
+        <p class="task-meta">${a.section ? `القسم ${esc(a.section)} · ` : ""}${sectionTemp(a.section)}${manual ? "جهاز يُشغَّل باليد · " : ""}منذ ${esc(ago(a.time).replace(/^قبل /, ""))}</p>
       </div>
     </div>
     ${waiting ? `<span class="wait-chip">تمّت · بانتظار الإرسال</span>`
@@ -107,17 +125,24 @@ function taskCard(a, mayDone, waiting) {
   </article>`;
 }
 
+/** «الحرارة الآن 27.1°» for the task's section, from the latest reading (nothing if unknown or faulty). */
+function sectionTemp(sec) {
+  const r = sec && st?.readings?.[sec];
+  return r && r.ok && r.temp != null ? `الحرارة الآن <span class="num">${num(r.temp)}°</span> · ` : "";
+}
+
 function deviceIcon(d) {
   return { heater: "heater", curtain: "curtain", fan: "fan", mist: "mist", alarm: "alarm" }[d] || "task";
 }
 
 async function markDone(btn) {
   const id = Number(btn.dataset.done);
+  if (busyIds.has(id)) return;        // a double tap opens one question and sends one «تم»
+  busyIds.add(id);
   const text = btn.closest(".task-card").querySelector(".task-text").textContent;
   const ok = await confirmBox({ title: "هل أنجزت المهمة؟", text, ok: "نعم، تمّت" });
-  if (!ok) return;
-  busyIds.add(id);
-  render(root, st, ctx);
+  if (!ok) { busyIds.delete(id); return; }
+  redraw();
   try {
     // behind the portal the server sets "by" from the role
     const res = await api.actionDone(id, isWorker(st) ? "worker" : "owner", undefined, `تمّت: ${text}`.slice(0, 120));
@@ -130,7 +155,7 @@ async function markDone(btn) {
       toast("سُجّلت المهمة منجزة", "ok");
     }
   } catch (err) {
-    toast(err.status === 409 ? "هذه المهمة لم تعد مفتوحة (ربما أكّدها شخص آخر)." : err.message, err.status === 409 ? "warn" : "crit");
+    toast(err.status === 409 ? "هذه المهمة لم تعد مفتوحة (ربما أكّدها شخص آخر)." : errorText(err), err.status === 409 ? "warn" : "crit");
   } finally {
     busyIds.delete(id);
     ctx.refresh();

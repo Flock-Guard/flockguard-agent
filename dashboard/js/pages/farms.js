@@ -2,16 +2,16 @@
 // An owner sees all of their customer's farms; a worker only the farms an owner gave them;
 // the platform admin sees every customer's. Opening a house switches the whole dashboard to it.
 
-import { esc, num } from "../format.js";
+import { esc, num, ago } from "../format.js";
 import { LEVELS, classify } from "../status.js";
 
-let root = null, ctx = null, live = {}, loadedAt = 0, query = "", onlyAttention = false;
+let root = null, ctx = null, ctxState = null, live = {}, loadedAt = 0, query = "", onlyAttention = false;
 
 // worst first: problems at the top of each farm, and farms with problems first
 const RANK = { "tone-crit": 0, "tone-hot": 1, "tone-warn": 2, "tone-cold": 3, "tone-muted": 4, "tone-ok": 5 };
 
 export function render(el, state, context) {
-  root = el; ctx = context;
+  root = el; ctx = context; ctxState = state;
   const houses = state.farms || [];
   if (!houses.length) {
     root.innerHTML = `<div class="placeholder">${state.me?.role === "admin"
@@ -57,7 +57,7 @@ export function render(el, state, context) {
               ${g.customer ? `<div class="crumb">${esc(g.customer)}</div>` : ""}
               <h2>${esc(g.farm)}</h2>
             </div>
-            <span class="count">${g.houses.length} ${g.houses.length === 1 ? "عنبر" : g.houses.length === 2 ? "عنبرين" : "عنابر"}</span>
+            <span class="count">${g.houses.length === 1 ? "عنبر واحد" : g.houses.length === 2 ? "عنبران" : `${g.houses.length} ${g.houses.length <= 10 ? "عنابر" : "عنبراً"}`}</span>
           </header>
           <div class="house-grid">${g.houses.map(h => houseCard(h, state)).join("")}</div>
         </section>`).join("")}
@@ -79,6 +79,21 @@ export function render(el, state, context) {
   if (el2) el2.textContent = Object.keys(live).length ? pend : "…";
 }
 
+/** The platform team's line: when the house last sent a reading, and any part that isn't working. */
+function supportLine(L) {
+  const times = Object.values(L.readings).map(r => r && r.time).filter(Boolean);
+  const newest = times.length ? new Date(Math.max(...times)) : null;
+  const h = L.health || {};
+  const bad = [];
+  if (h.bus?.state === "down") bad.push("اللوحات مقطوعة");
+  if (h.readings?.state === "stale" || h.readings?.state === "none") bad.push("لا قراءات حديثة");
+  else if (h.readings?.state === "partial") bad.push("بعض الأقسام لا ترسل");
+  if (Object.values(L.readings).some(r => r && !r.ok)) bad.push("حساس معطّل");
+  if (h.llm?.state === "down") bad.push("المساعد متوقف");
+  if (h.weather?.state === "down") bad.push("الطقس متعذّر");
+  return `<p class="support-line ${bad.length ? "bad" : ""}">${newest ? `آخر قراءة ${ago(newest)}` : "لا قراءات"}${bad.length ? ` · ${esc(bad.join("، "))}` : " · كل الأجزاء تعمل"}</p>`;
+}
+
 /** The house's overall state: the worst of its sections. */
 function status(h) {
   const L = live[h.id];
@@ -92,7 +107,7 @@ function status(h) {
 function houseCard(h, state) {
   const L = live[h.id];
   const cur = state.farm && state.farm.id === h.id;
-  let body = `<p class="hint">${h.online ? "جارٍ التحميل…" : "البوابة لا تستجيب. تأكد من أن الـ Raspberry Pi يعمل ومتصل بالشبكة."}</p>`;
+  let body = `<p class="hint">${h.online ? "جارٍ التحميل…" : "لا اتصال بالمدجنة. تأكّد أن جهاز المدجنة يعمل ومتصل بالإنترنت."}</p>`;
   const { tone, label } = status(h);
   if (L && L.readings) {
     const secs = Object.entries(L.readings);
@@ -103,14 +118,14 @@ function houseCard(h, state) {
         <div><dt>الحرارة</dt><dd class="num">${temps.length ? `${num(Math.min(...temps))}–${num(Math.max(...temps))}°` : "—"}</dd></div>
         <div><dt>عمر الفوج</dt><dd class="num">${L.guidance ? num(L.guidance.age_days, 0) : "—"}</dd></div>
         <div><dt>موافقات</dt><dd class="num ${L.pending ? "pending-dot" : ""}">${L.pending ?? "—"}</dd></div>
-      </dl>`;
+      </dl>${state.me?.role === "admin" ? supportLine(L) : ""}`;
   }
   return `
     <article class="house ${cur ? "current" : ""}" data-house="${esc(h.id)}" tabindex="0" aria-label="افتح ${esc(h.farm || "")} · ${esc(h.house || h.name)}">
-      <header><h3>${esc(h.house || h.name)}</h3><span class="pill ${tone}">${esc(label)}</span></header>
+      <header><h3>${esc(h.house || h.name)}${cur ? ` <span class="tag">مفتوح الآن</span>` : ""}</h3><span class="pill ${tone}">${esc(label)}</span></header>
       ${h.kind === "sim" ? `<span class="tag warn">محاكاة</span>` : ""}
       ${body}
-      <button class="btn ${cur ? "" : "primary"}" type="button" data-open="${esc(h.id)}">${cur ? "معروض الآن" : "افتح العنبر"}</button>
+      <button class="btn ${cur ? "" : "primary"}" type="button" data-open="${esc(h.id)}">${cur ? "العودة إلى العنبر" : "افتح العنبر"}</button>
     </article>`;
 }
 
@@ -123,10 +138,12 @@ async function loadLive(houses) {
   await Promise.all(houses.filter(h => h.online).map(async h => {
     try {
       const get = p => fetch(`/farms/${encodeURIComponent(h.id)}${p}`, { cache: "no-store" }).then(r => r.ok ? r.json() : null);
-      const [readings, guidance, pending] = await Promise.all([get("/readings"), get("/guidance"), get("/approvals?status=pending")]);
+      const admin = ctxState?.me?.role === "admin";
+      const [readings, guidance, pending, health] = await Promise.all([get("/readings"), get("/guidance"),
+        get("/approvals?status=pending"), admin ? get("/health") : null]);
       const rd = {};
       for (const [k, r] of Object.entries(readings || {})) rd[k] = r ? { ...r, time: new Date(r.ts * 1000), ok: Boolean(r.ok) } : null;
-      live[h.id] = { readings: rd, guidance, pending: Array.isArray(pending) ? pending.length : null };
+      live[h.id] = { readings: rd, guidance, pending: Array.isArray(pending) ? pending.length : null, health };
     } catch { /* stays "loading" */ }
   }));
   if (root && !root.hidden) ctx.rerender();

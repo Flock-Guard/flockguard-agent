@@ -431,7 +431,7 @@ class Worker:
             goal = self.report_goal(section, msg)
             try:
                 req = urllib.request.Request(self.a.api + "/goals", method="POST",
-                                             data=json.dumps({"goal": goal}).encode(),
+                                             data=json.dumps({"goal": goal, "source": "worker"}).encode(),
                                              headers=_headers())
                 with urllib.request.urlopen(req, timeout=180) as r:
                     ans = json.loads(r.read())
